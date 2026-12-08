@@ -1,0 +1,450 @@
+import { chooseDefaultAlias } from '../service/guards.ts';
+import type {
+  AccountQuotaSnapshot,
+  AccountSwitcherService,
+  CliLocale,
+  ListAccountsResult,
+  PreparedAddSession,
+  RunningProcessInfo,
+} from '../types.ts';
+import { getTuiMessages } from './i18n.ts';
+import { detectTerminalLogoMode } from './logo.ts';
+import { MOTION_TIMING, createTerminalSurface, isReducedMotion } from './motion.ts';
+import { createTuiActions } from './tui-actions.ts';
+import { getTuiLogoPlacement, renderTuiFrame } from './tui-view.ts';
+import type { TuiMode, TuiToast, TuiViewState, TuiViewport } from './tui-view.ts';
+import { GLYPH, success } from './ui-tokens.ts';
+
+export interface TuiIo {
+  readonly stdin: NodeJS.ReadStream;
+  readonly stdout: NodeJS.WriteStream;
+  readonly color: boolean;
+  readonly env?: NodeJS.ProcessEnv;
+  readonly locale?: CliLocale;
+}
+
+export async function runInteractiveTui(service: AccountSwitcherService, io: TuiIo): Promise<number> {
+  const env = io.env ?? process.env;
+  const locale = io.locale ?? 'en';
+  const t = getTuiMessages(locale);
+  const reducedMotion = isReducedMotion(env, io.color);
+  const logoMode = detectTerminalLogoMode({ color: io.color, env });
+  const surface = createTerminalSurface(io.stdout, { useAltScreen: true });
+
+  let list: ListAccountsResult = await service.listAccounts();
+  let runningProcesses: readonly RunningProcessInfo[] = await service.detectRunningProcesses().catch(() => []);
+  let cursor = Math.max(
+    0,
+    list.accounts.findIndex((a) => a.id === list.status.matchedAccount?.id),
+  );
+  let mode: TuiMode = { kind: 'idle' };
+  let toast: TuiToast | null = null;
+  let spinnerFrame = 0;
+  let settledAccountId: string | null = null;
+  let undoAlias: string | null = null;
+  let exitSummary: string | null = null;
+  let activePreparedAdd: PreparedAddSession | null = null;
+  let quotaRefreshing = false;
+  let liveSessionQuota: AccountQuotaSnapshot | null = null;
+  const officialCliAvailable = service.isOfficialQuotaCliAvailable();
+  let closed = false;
+  let busy = false;
+
+  let refreshGen = 0;
+  let spinnerTimer: ReturnType<typeof setInterval> | null = null;
+  let settleTimer: ReturnType<typeof setTimeout> | null = null;
+  let toastTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const forceClearSpinner = (): void => {
+    if (spinnerTimer !== null) {
+      clearInterval(spinnerTimer);
+      spinnerTimer = null;
+    }
+  };
+
+  const needsSpinner = (): boolean =>
+    !closed && !reducedMotion && (quotaRefreshing || mode.kind === 'working' || mode.kind === 'guided-add');
+
+  const clearSettle = (): void => {
+    if (settleTimer !== null) {
+      clearTimeout(settleTimer);
+      settleTimer = null;
+    }
+    settledAccountId = null;
+  };
+
+  const clearToastTimer = (): void => {
+    if (toastTimer !== null) {
+      clearTimeout(toastTimer);
+      toastTimer = null;
+    }
+  };
+
+  const suggestedSaveAlias = (): string | null => {
+    if (!list.status.signedIn || list.status.credential === null) return null;
+    try {
+      return chooseDefaultAlias(list.status.credential, list.accounts);
+    } catch {
+      return null;
+    }
+  };
+
+  const draw = (): void => {
+    if (closed) return;
+    const state: TuiViewState = {
+      list,
+      runningProcesses,
+      cursor,
+      mode,
+      toast,
+      spinnerFrame,
+      reducedMotion,
+      settledAccountId,
+      undoAlias,
+      suggestedSaveAlias: suggestedSaveAlias(),
+      quotaRefreshing,
+      canRefreshQuota: officialCliAvailable && list.status.signedIn,
+      liveSessionQuota,
+    };
+    const columns = typeof io.stdout.columns === 'number' && io.stdout.columns > 0 ? io.stdout.columns : 80;
+    const rows = typeof io.stdout.rows === 'number' && io.stdout.rows > 0 ? io.stdout.rows : 24;
+    const viewport: TuiViewport = { columns, rows, color: io.color, logoMode, locale };
+    surface.paint(renderTuiFrame(state, viewport), getTuiLogoPlacement(viewport));
+  };
+
+  const syncSpinner = (): void => {
+    if (!needsSpinner()) {
+      forceClearSpinner();
+      return;
+    }
+    if (spinnerTimer !== null) return;
+    spinnerTimer = setInterval(() => {
+      spinnerFrame = (spinnerFrame + 1) % 4;
+      draw();
+    }, MOTION_TIMING.spinnerMs);
+  };
+
+  const setModeState = (next: TuiMode): void => {
+    mode = next;
+    syncSpinner();
+  };
+
+  const ensureSpinner = (): void => {
+    syncSpinner();
+  };
+
+  const clearSpinner = (): void => {
+    syncSpinner();
+  };
+
+  const setToast = (tone: TuiToast['tone'], text: string): void => {
+    if (closed) return;
+    clearToastTimer();
+    toast = { tone, text, settled: false };
+    draw();
+    if (!reducedMotion && tone !== 'err') {
+      toastTimer = setTimeout(() => {
+        if (!closed && toast !== null && toast.text === text) {
+          toast = { ...toast, settled: true };
+          draw();
+        }
+      }, MOTION_TIMING.toastFadeMs);
+    }
+  };
+
+  const triggerSettleHighlight = (accountId: string): void => {
+    if (closed) return;
+    clearSettle();
+    if (reducedMotion) return;
+    settledAccountId = accountId;
+    draw();
+    settleTimer = setTimeout(() => {
+      if (closed) return;
+      settledAccountId = null;
+      draw();
+    }, MOTION_TIMING.settleHighlightMs);
+  };
+
+  const refreshState = async (focusAccountId?: string): Promise<void> => {
+    const myGen = ++refreshGen;
+    const nextList = await service.listAccounts();
+    const nextProcs = await service.detectRunningProcesses().catch(() => []);
+    if (closed || myGen !== refreshGen) return;
+    list = nextList;
+    runningProcesses = nextProcs;
+    if (focusAccountId !== undefined) {
+      const idx = list.accounts.findIndex((a) => a.id === focusAccountId);
+      if (idx >= 0) cursor = idx;
+    }
+    if (cursor >= list.accounts.length) {
+      cursor = Math.max(0, list.accounts.length - 1);
+    }
+    if (undoAlias !== null && !list.accounts.some((a) => a.alias === undoAlias)) {
+      undoAlias = null;
+    }
+  };
+
+  const actions = createTuiActions({
+    service,
+    locale,
+    getList: () => list,
+    setRunningProcesses: (procs) => {
+      runningProcesses = procs;
+    },
+    getMode: () => mode,
+    setMode: setModeState,
+    setBusy: (next) => {
+      busy = next;
+    },
+    isClosed: () => closed,
+    setUndoAlias: (alias) => {
+      undoAlias = alias;
+    },
+    setExitSummary: (summary) => {
+      exitSummary = summary;
+    },
+    getPreparedAdd: () => activePreparedAdd,
+    setPreparedAdd: (prepared) => {
+      activePreparedAdd = prepared;
+    },
+    setQuotaRefreshing: (next) => {
+      quotaRefreshing = next;
+      syncSpinner();
+    },
+    setLiveSessionQuota: (next) => {
+      liveSessionQuota = next;
+    },
+    suggestedSaveAlias,
+    draw,
+    ensureSpinner,
+    clearSpinner,
+    clearSettle,
+    setToast,
+    triggerSettleHighlight,
+    refreshState,
+  });
+
+  return new Promise<number>((resolve) => {
+    const wasRaw = io.stdin.isRaw === true;
+
+    const cleanup = (exitCode: number): void => {
+      if (closed) return;
+      closed = true;
+      actions.cancelQuotaRefresh(false);
+      forceClearSpinner();
+      clearSettle();
+      clearToastTimer();
+      actions.stopPolling();
+      io.stdin.removeListener('data', onData);
+      io.stdout.removeListener('resize', onResize);
+      if (io.stdin.isTTY && !wasRaw) {
+        io.stdin.setRawMode(false);
+      }
+      io.stdin.pause();
+      surface.leave();
+      if (exitSummary !== null) {
+        io.stdout.write(`${success(GLYPH.ok, io.color)} ${exitSummary}\n`);
+      }
+      resolve(exitCode);
+    };
+
+    const onResize = (): void => {
+      draw();
+    };
+
+    const handleModalKey = async (key: string): Promise<boolean> => {
+      if (mode.kind === 'guided-add') {
+        if (key === '\u001b' || key === 'q' || key === 'Q') await actions.cancelGuidedAdd();
+        return true;
+      }
+      if (mode.kind === 'input') {
+        if (key === '\u001b') {
+          if (mode.purpose === 'add-alias') {
+            await actions.cancelGuidedAdd();
+          } else {
+            mode = { kind: 'idle' };
+            draw();
+          }
+        } else if (key === '\r' || key === '\n') {
+          await actions.submitInput();
+        } else if (key === '\u007f' || key === '\b') {
+          mode = { ...mode, value: mode.value.slice(0, -1) };
+          draw();
+        } else if (key === '\u0015') {
+          mode = { ...mode, value: '' };
+          draw();
+        } else if (/^[\x20-\x7e]+$/.test(key)) {
+          mode = { ...mode, value: (mode.value + key).slice(0, 64) };
+          draw();
+        }
+        return true;
+      }
+      if (mode.kind === 'confirm-remove') {
+        if (key === 'y' || key === 'Y') {
+          await actions.executeRemove(mode.target);
+        } else if (key === 'n' || key === 'N' || key === 'd' || key === 'D' || key === '\u001b') {
+          mode = { kind: 'idle' };
+          draw();
+        }
+        return true;
+      }
+      if (mode.kind === 'confirm-switch-unsaved') {
+        if (key === '\u001b' || key === 'n' || key === 'N') {
+          setModeState({ kind: 'idle' });
+          draw();
+          return true;
+        }
+        const target = mode.target;
+        if (key === '\r' || key === '\n' || key === 's' || key === 'S') {
+          await actions.confirmSwitchUnsaved(target, { autoSaveUnsaved: true, discardUnsaved: false });
+        } else if (key === 'd' || key === 'D') {
+          await actions.confirmSwitchUnsaved(target, { autoSaveUnsaved: false, discardUnsaved: true });
+        }
+        return true;
+      }
+      if (mode.kind === 'confirm-switch-running') {
+        if (key === '\u001b' || key === 'n' || key === 'N') {
+          setModeState({ kind: 'idle' });
+          draw();
+          return true;
+        }
+        const { target, processes, autoSaveUnsaved, discardUnsaved } = mode;
+        const hasApp = processes.some((p) => p.kind === 'antigravity-app');
+        if (key === '\r' || key === '\n') {
+          await actions.executeSwitch(target, { force: true, autoSaveUnsaved, discardUnsaved, restartApp: hasApp });
+        } else if (key === 's' || key === 'S') {
+          await actions.executeSwitch(target, { force: true, autoSaveUnsaved, discardUnsaved, restartApp: false });
+        }
+        return true;
+      }
+      if (mode.kind === 'confirm-add-running') {
+        if (key === '\u001b' || key === 'n' || key === 'N') {
+          setModeState({ kind: 'idle' });
+          draw();
+          return true;
+        }
+        if (key === '\r' || key === '\n') {
+          await actions.startGuidedAdd({ force: true });
+        }
+        return true;
+      }
+      return false;
+    };
+
+    const handleKey = async (key: string): Promise<void> => {
+      if (key === '\u0003') {
+        actions.cancelPendingAction();
+        if (activePreparedAdd !== null) await actions.cancelGuidedAdd();
+        await actions.awaitPendingAddCleanup();
+        cleanup(0);
+        return;
+      }
+      if (key === '\u001b' && (actions.isPreparingAdd() || actions.isProbingProcesses())) {
+        actions.cancelPendingAction();
+        return;
+      }
+      if (busy) return;
+      if (await handleModalKey(key)) return;
+
+      if (key === '\u001b' && quotaRefreshing) {
+        actions.cancelQuotaRefresh(true);
+        return;
+      }
+      if (key === 'q' || key === 'Q' || key === '\u001b') {
+        cleanup(0);
+        return;
+      }
+      if (key === 'g' || key === 'G') {
+        actions.refreshQuota();
+        return;
+      }
+      if (key === '\u001b[A' || key === 'k') {
+        clearSettle();
+        if (list.accounts.length > 0) {
+          cursor = (cursor - 1 + list.accounts.length) % list.accounts.length;
+          draw();
+        }
+        return;
+      }
+      if (key === '\u001b[B' || key === 'j') {
+        clearSettle();
+        if (list.accounts.length > 0) {
+          cursor = (cursor + 1) % list.accounts.length;
+          draw();
+        }
+        return;
+      }
+      if (key >= '1' && key <= '9') {
+        const idx = Number.parseInt(key, 10) - 1;
+        if (idx >= 0 && idx < list.accounts.length) {
+          clearSettle();
+          cursor = idx;
+          draw();
+        }
+        return;
+      }
+      if (key === '\r' || key === '\n') {
+        if (list.accounts.length === 0) {
+          if (list.status.signedIn) actions.openSaveInput();
+          else await actions.startGuidedAdd();
+          return;
+        }
+        const target = list.accounts[cursor];
+        if (target !== undefined) await actions.startSwitchFlow(target);
+        return;
+      }
+      if (key === 's' || key === 'S') {
+        actions.openSaveInput();
+        return;
+      }
+      if (key === 'a' || key === 'A') {
+        await actions.startGuidedAdd();
+        return;
+      }
+      if ((key === 'u' || key === 'U' || key === '\u007f') && undoAlias !== null) {
+        const target = list.accounts.find((a) => a.alias === undoAlias);
+        if (target !== undefined) await actions.startSwitchFlow(target);
+        return;
+      }
+      if (key === 'r' || key === 'R') {
+        if (list.accounts.length === 0) {
+          await refreshState();
+          setToast('info', t.toastRefreshedKeyring);
+          return;
+        }
+        const target = list.accounts[cursor];
+        if (target !== undefined) {
+          mode = {
+            kind: 'input',
+            purpose: 'rename',
+            title: t.renameTitle(target.alias),
+            prompt: t.promptNewAlias,
+            placeholder: target.alias,
+            value: '',
+            targetAlias: target.alias,
+          };
+          draw();
+        }
+        return;
+      }
+      if (key === 'd' || key === 'D') {
+        const target = list.accounts[cursor];
+        if (target !== undefined) {
+          mode = { kind: 'confirm-remove', target };
+          draw();
+        }
+      }
+    };
+
+    const onData = (buf: Buffer): void => {
+      void handleKey(buf.toString('utf8'));
+    };
+
+    surface.enter();
+    io.stdin.setRawMode(true);
+    io.stdin.resume();
+    io.stdin.on('data', onData);
+    io.stdout.on('resize', onResize);
+    draw();
+  });
+}

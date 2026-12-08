@@ -1,0 +1,150 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 586" width="1040" height="586" data-generator="fireworks-tech-graph" data-schema-version="1" data-text-metrics="heuristic-v1" data-style-id="2" data-visual-theme="Dark Terminal" data-diagram-type="architecture" data-motion-scene="" data-semantic-profile="generic" data-semantic-valid="true" data-quality-profile="showcase" data-max-bends-per-edge="2" data-max-total-bends="8" data-max-route-stretch="1.35" data-max-bridged-crossings="0" data-min-node-gap="40.0" data-min-container-gutter="20.0" data-min-label-clearance="4.0" data-min-segment-length="16.0">
+  <defs>
+    <marker id="arrowA" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+      <polygon points="0 0, 10 3.5, 0 7" fill="#a855f7"/>
+    </marker>
+    <marker id="arrowB" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+      <polygon points="0 0, 10 3.5, 0 7" fill="#22c55e"/>
+    </marker>
+    <marker id="arrowC" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+      <polygon points="0 0, 10 3.5, 0 7" fill="#38bdf8"/>
+    </marker>
+    <marker id="arrowE" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+      <polygon points="0 0, 10 3.5, 0 7" fill="#fb7185"/>
+    </marker>
+    <marker id="arrowF" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+      <polygon points="0 0, 10 3.5, 0 7" fill="#f59e0b"/>
+    </marker>
+    <marker id="arrowG" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+      <polygon points="0 0, 10 3.5, 0 7" fill="#f97316"/>
+    </marker>
+    <marker id="arrowH" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+      <polygon points="0 0, 10 3.5, 0 7" fill="#94a3b8"/>
+    </marker>
+    <linearGradient id="terminalGradient" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0f0f1a"/>
+      <stop offset="100%" stop-color="#1a1a2e"/>
+    </linearGradient>
+    <filter id="glowBlue" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="0" stdDeviation="5" flood-color="#3b82f6" flood-opacity="0.65"/>
+    </filter>
+    <filter id="glowPurple" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="0" stdDeviation="5" flood-color="#a855f7" flood-opacity="0.72"/>
+    </filter>
+    <filter id="glowGreen" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="0" stdDeviation="5" flood-color="#22c55e" flood-opacity="0.62"/>
+    </filter>
+    <filter id="glowOrange" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="0" stdDeviation="5" flood-color="#f97316" flood-opacity="0.62"/>
+    </filter>
+    <style>
+    text { font-family: 'SF Mono', 'Fira Code', Menlo, 'Noto Sans CJK SC', 'Microsoft YaHei', 'SimHei', monospace; }
+    .title { font-size: 30px; font-weight: 700; fill: #e2e8f0; }
+    .subtitle { font-size: 14px; font-weight: 500; fill: #94a3b8; }
+    .section { font-size: 13px; font-weight: 700; fill: #38bdf8; letter-spacing: 1.4px; }
+    .section-sub { font-size: 12px; font-weight: 500; fill: #94a3b8; }
+    .node-title { font-weight: 700; fill: #e2e8f0; }
+    .node-sub { font-weight: 500; fill: #94a3b8; }
+    .node-type { font-size: 12px; font-weight: 700; fill: #94a3b8; letter-spacing: 0.08em; }
+    .arrow-label { font-size: 12px; font-weight: 600; fill: #cbd5e1; }
+    .legend { font-size: 12px; font-weight: 500; fill: #94a3b8; }
+    .footnote { font-size: 12px; font-weight: 500; fill: #94a3b8; }
+    .metric-label { font-size: 8.5px; font-weight: 700; fill: #94a3b8; text-transform: uppercase; }
+    .metric-value { font-size: 9.5px; font-weight: 700; fill: #e2e8f0; }
+    </style>
+  </defs>
+  <rect data-graph-role="background" width="1040.0" height="586.0" fill="url(#terminalGradient)"/>
+  <circle cx="20.0" cy="20" r="5.5" fill="#ef4444"/>
+  <circle cx="38.0" cy="20" r="5.5" fill="#f59e0b"/>
+  <circle cx="56.0" cy="20" r="5.5" fill="#10b981"/>
+  <text x="520.0" y="24" text-anchor="middle" font-size="11.0" font-weight="600" fill="#94a3b8">SECURITY BOUNDARY / AIRGAP MODEL</text>
+  <text x="1012.0" y="24" text-anchor="end" font-size="11.0" font-weight="600" fill="#94a3b8">ZERO-NETWORK · OS KEYRING</text>
+  <text x="520.0" y="56" text-anchor="middle" class="title">agy-switch Security &amp; Isolation Architecture</text>
+  <text x="520.0" y="82" text-anchor="middle" class="subtitle">zero network stack, OS native keyring vault, and zero plaintext tokens on disk</text>
+  <g id="official-layer" data-graph-role="container" data-container-id="official-layer" data-semantic-role="boundary" data-graph-bounds="36,116,1004,240">
+  <rect data-graph-role="container" x="36.0" y="116.0" width="968.0" height="124.0" rx="16.0" fill="rgba(15,23,42,0.28)" stroke="#334155" stroke-width="1.4" stroke-dasharray="7 6"/>
+  <text x="54.0" y="140.0" class="section">OFFICIAL ANTIGRAVITY BOUNDARY (ONLY LAYER TALKING TO GOOGLE)</text>
+    <rect id="official-layer-header" data-graph-role="reserved" data-reserved-kind="container-header" x="44" y="122" width="445.48" height="30" fill="none" stroke="none"/>
+  </g>
+  <g id="airgap-layer" data-graph-role="container" data-container-id="airgap-layer" data-semantic-role="boundary" data-graph-bounds="36,324,1004,468">
+  <rect data-graph-role="container" x="36.0" y="324.0" width="968.0" height="144.0" rx="16.0" fill="rgba(15,23,42,0.28)" stroke="#334155" stroke-width="1.4" stroke-dasharray="7 6"/>
+  <text x="54.0" y="348.0" class="section">AGY-SWITCH AIRGAP ZONE (ZERO NETWORK)</text>
+    <rect id="airgap-layer-header" data-graph-role="reserved" data-reserved-kind="container-header" x="44" y="330" width="297.02" height="30" fill="none" stroke="none"/>
+  </g>
+  <path id="official-oauth" data-graph-role="edge" data-edge-id="official-oauth" data-source="official" data-target="google" data-edge-kind="flow" data-topic-id="" data-flow="control" data-motion-role="" data-motion-stage="" data-motion-order="" data-protocol="" data-via="" data-critical-path-id="" data-critical-hop="" data-critical-hops="" data-critical="false" data-bends="0" data-route-stretch="1.0" data-bridges="" d="M 412,188 L 252,188" fill="none" stroke="#a855f7" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrowA)"/>
+  <path id="official-session" data-graph-role="edge" data-edge-id="official-session" data-source="official" data-target="active-slot" data-edge-kind="flow" data-topic-id="" data-flow="control" data-motion-role="" data-motion-stage="" data-motion-order="" data-protocol="" data-via="" data-critical-path-id="" data-critical-hop="" data-critical-hops="" data-critical="false" data-bends="0" data-route-stretch="1.0" data-bridges="" d="M 628,188 L 788,188" fill="none" stroke="#a855f7" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrowA)"/>
+  <path id="process-guard" data-graph-role="edge" data-edge-id="process-guard" data-source="switcher" data-target="official" data-edge-kind="flow" data-topic-id="" data-flow="async" data-motion-role="" data-motion-stage="" data-motion-order="" data-protocol="" data-via="" data-critical-path-id="" data-critical-hop="" data-critical-hops="" data-critical="false" data-bends="0" data-route-stretch="1.0" data-bridges="" d="M 520,374 L 520,220" fill="none" stroke="#f59e0b" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrowF)" stroke-dasharray="6,4"/>
+  <path id="meta-write" data-graph-role="edge" data-edge-id="meta-write" data-source="switcher" data-target="disk-index" data-edge-kind="flow" data-topic-id="" data-flow="read" data-motion-role="" data-motion-stage="" data-motion-order="" data-protocol="" data-via="" data-critical-path-id="" data-critical-hop="" data-critical-hops="" data-critical="false" data-bends="0" data-route-stretch="1.0" data-bridges="" d="M 412,408 L 252,408" fill="none" stroke="#38bdf8" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrowC)"/>
+  <path id="stdin-pipe" data-graph-role="edge" data-edge-id="stdin-pipe" data-source="switcher" data-target="vault" data-edge-kind="flow" data-topic-id="" data-flow="write" data-motion-role="" data-motion-stage="" data-motion-order="" data-protocol="" data-via="" data-critical-path-id="" data-critical-hop="" data-critical-hops="" data-critical="false" data-bends="0" data-route-stretch="1.0" data-bridges="" d="M 628,408 L 788,408" fill="none" stroke="#22c55e" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrowB)"/>
+  <path id="atomic-swap" data-graph-role="edge" data-edge-id="atomic-swap" data-source="vault" data-target="active-slot" data-edge-kind="flow" data-topic-id="" data-flow="write" data-motion-role="" data-motion-stage="" data-motion-order="" data-protocol="" data-via="" data-critical-path-id="" data-critical-hop="" data-critical-hops="" data-critical="false" data-bends="0" data-route-stretch="1.0" data-bridges="" d="M 886,374 L 886,220" fill="none" stroke="#22c55e" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#arrowB)"/>
+  <g id="node-google" data-graph-role="node" data-node-id="google" data-semantic-role="rect" data-motion-role="" data-motion-stage="" data-motion-order="" data-parent="" data-deployment-id="" data-topic-id="" data-span-id="" data-station-order="" data-status="" data-start-ms="" data-duration-ms="" data-parent-span="" data-graph-bounds="56,156,252,220">
+  <rect x="56.0" y="156.0" width="196.0" height="64.0" rx="10.0" fill="#0c2238" stroke="#38bdf8" stroke-width="1.8"/>
+  <text data-text-role="title" data-full-text="Google Auth &amp; API" data-text-max-width="172.0" x="154.0" y="188.0" text-anchor="middle" class="node-title" font-size="17.85">Google Auth &amp; API</text>
+  <text data-text-role="subtitle" data-full-text="official OAuth only" data-text-max-width="172.0" x="154.0" y="210.0" text-anchor="middle" class="node-sub" font-size="12">official OAuth only</text>
+  </g>
+  <g id="node-official" data-graph-role="node" data-node-id="official" data-semantic-role="double_rect" data-motion-role="" data-motion-stage="" data-motion-order="" data-parent="" data-deployment-id="" data-topic-id="" data-span-id="" data-station-order="" data-status="" data-start-ms="" data-duration-ms="" data-parent-span="" data-graph-bounds="412,156,628,220">
+  <rect x="412.0" y="156.0" width="216.0" height="64.0" rx="10.0" fill="#0b241d" stroke="#34d399" stroke-width="2.0" filter="url(#glowGreen)"/>
+  <rect x="418.0" y="162.0" width="204.0" height="52.0" rx="7.0" fill="none" stroke="#34d399" stroke-width="1.2" opacity="0.65"/>
+  <text data-text-role="title" data-full-text="Official agy / App" data-text-max-width="184.0" x="520.0" y="188.0" text-anchor="middle" class="node-title" font-size="18">Official agy / App</text>
+  <text data-text-role="subtitle" data-full-text="CLI + App 2.0+ + IDE" data-text-max-width="184.0" x="520.0" y="210.0" text-anchor="middle" class="node-sub" font-size="12">CLI + App 2.0+ + IDE</text>
+  </g>
+  <g id="node-active-slot" data-graph-role="node" data-node-id="active-slot" data-semantic-role="rect" data-motion-role="" data-motion-stage="" data-motion-order="" data-parent="" data-deployment-id="" data-topic-id="" data-span-id="" data-station-order="" data-status="" data-start-ms="" data-duration-ms="" data-parent-span="" data-graph-bounds="788,156,984,220">
+  <rect x="788.0" y="156.0" width="196.0" height="64.0" rx="10.0" fill="#1f180b" stroke="#f59e0b" stroke-width="1.8" filter="url(#glowOrange)"/>
+  <text data-text-role="title" data-full-text="Active Keyring Slot" data-text-max-width="172.0" x="886.0" y="188.0" text-anchor="middle" class="node-title" font-size="16.25">Active Keyring Slot</text>
+  <text data-text-role="subtitle" data-full-text="gemini : antigravity" data-text-max-width="172.0" x="886.0" y="210.0" text-anchor="middle" class="node-sub" font-size="12">gemini : antigravity</text>
+  </g>
+  <g id="node-disk-index" data-graph-role="node" data-node-id="disk-index" data-semantic-role="rect" data-motion-role="" data-motion-stage="" data-motion-order="" data-parent="" data-deployment-id="" data-topic-id="" data-span-id="" data-station-order="" data-status="" data-start-ms="" data-duration-ms="" data-parent-span="" data-graph-bounds="56,374,252,442">
+  <rect x="56.0" y="374.0" width="196.0" height="68.0" rx="10.0" fill="#111827" stroke="#64748b" stroke-width="1.8"/>
+  <text data-text-role="title" data-full-text="accounts.json (0600)" data-text-max-width="172.0" x="154.0" y="408.0" text-anchor="middle" class="node-title" font-size="14.32">accounts.json (0600)</text>
+  <text data-text-role="subtitle" data-full-text="metadata only · 0 tokens" data-text-max-width="172.0" x="154.0" y="430.0" text-anchor="middle" class="node-sub" font-size="12">metadata only · 0 tokens</text>
+  </g>
+  <g id="node-switcher" data-graph-role="node" data-node-id="switcher" data-semantic-role="double_rect" data-motion-role="" data-motion-stage="" data-motion-order="" data-parent="" data-deployment-id="" data-topic-id="" data-span-id="" data-station-order="" data-status="" data-start-ms="" data-duration-ms="" data-parent-span="" data-graph-bounds="412,374,628,442">
+  <rect x="412.0" y="374.0" width="216.0" height="68.0" rx="10.0" fill="#0f1e36" stroke="#22d3ee" stroke-width="2.0" filter="url(#glowBlue)"/>
+  <rect x="418.0" y="380.0" width="204.0" height="56.0" rx="7.0" fill="none" stroke="#22d3ee" stroke-width="1.2" opacity="0.65"/>
+  <text data-text-role="title" data-full-text="agy-switch CLI" data-text-max-width="184.0" x="520.0" y="408.0" text-anchor="middle" class="node-title" font-size="18">agy-switch CLI</text>
+  <text data-text-role="subtitle" data-full-text="offline + process guard" data-text-max-width="184.0" x="520.0" y="430.0" text-anchor="middle" class="node-sub" font-size="12">offline + process guard</text>
+  </g>
+  <g id="node-vault" data-graph-role="node" data-node-id="vault" data-semantic-role="rect" data-motion-role="" data-motion-stage="" data-motion-order="" data-parent="" data-deployment-id="" data-topic-id="" data-span-id="" data-station-order="" data-status="" data-start-ms="" data-duration-ms="" data-parent-span="" data-graph-bounds="788,374,984,442">
+  <rect x="788.0" y="374.0" width="196.0" height="68.0" rx="10.0" fill="#0b241d" stroke="#10b981" stroke-width="1.8" filter="url(#glowGreen)"/>
+  <text data-text-role="title" data-full-text="OS Keyring Vault" data-text-max-width="172.0" x="886.0" y="408.0" text-anchor="middle" class="node-title" font-size="18">OS Keyring Vault</text>
+  <text data-text-role="subtitle" data-full-text="agy-switch-vault" data-text-max-width="172.0" x="886.0" y="430.0" text-anchor="middle" class="node-sub" font-size="12">agy-switch-vault</text>
+  </g>
+  <g id="official-oauth-label" data-graph-role="label" data-owner="official-oauth" data-graph-bounds="290.92,157,373.08,177">
+  <rect x="290.92" y="157.0" width="82.16000000000001" height="20" rx="6" fill="#0f172a" opacity="0.92"/>
+  <text x="332.0" y="171.0" text-anchor="middle" class="arrow-label">OAuth / API</text>
+  </g>
+  <g id="official-session-label" data-graph-role="label" data-owner="official-session" data-graph-bounds="658.64,157,757.36,177">
+  <rect x="658.64" y="157.0" width="98.72" height="20" rx="6" fill="#0f172a" opacity="0.92"/>
+  <text x="708.0" y="171.0" text-anchor="middle" class="arrow-label">session token</text>
+  </g>
+  <g id="process-guard-label" data-graph-role="label" data-owner="process-guard" data-graph-bounds="408.16,283,510,303">
+  <rect x="408.16" y="283.0" width="101.84" height="20" rx="6" fill="#0f172a" opacity="0.92"/>
+  <text x="459.08" y="297.0" text-anchor="middle" class="arrow-label">process guard</text>
+  </g>
+  <g id="meta-write-label" data-graph-role="label" data-owner="meta-write" data-graph-bounds="278.56,377,385.44,397">
+  <rect x="278.56" y="377.0" width="106.88" height="20" rx="6" fill="#0f172a" opacity="0.92"/>
+  <text x="332.0" y="391.0" text-anchor="middle" class="arrow-label">alias + SHA-256</text>
+  </g>
+  <g id="stdin-pipe-label" data-graph-role="label" data-owner="stdin-pipe" data-graph-bounds="670.64,377,745.36,397">
+  <rect x="670.64" y="377.0" width="74.72" height="20" rx="6" fill="#0f172a" opacity="0.92"/>
+  <text x="708.0" y="391.0" text-anchor="middle" class="arrow-label">stdin pipe</text>
+  </g>
+  <g id="atomic-swap-label" data-graph-role="label" data-owner="atomic-swap" data-graph-bounds="791.2,283,876,303">
+  <rect x="791.2" y="283.0" width="84.8" height="20" rx="6" fill="#0f172a" opacity="0.92"/>
+  <text x="833.6" y="297.0" text-anchor="middle" class="arrow-label">atomic swap</text>
+  </g>
+  <g id="legend" data-graph-role="legend">
+    <rect id="legend-zone" data-graph-role="reserved" data-reserved-kind="legend" x="34" y="494" width="853.12" height="46" rx="10" fill="none" stroke="none"/>
+    <line data-graph-role="decoration" x1="44.0" y1="508.0" x2="74.0" y2="508.0" stroke="#a855f7" stroke-width="2.3" marker-end="url(#arrowA)"/>
+    <text data-graph-role="decoration" x="84.0" y="512.0" class="legend">official Google / session</text>
+    <line data-graph-role="decoration" x1="262.48" y1="508.0" x2="292.48" y2="508.0" stroke="#22c55e" stroke-width="2.3" marker-end="url(#arrowB)"/>
+    <text data-graph-role="decoration" x="302.48" y="512.0" class="legend">OS keyring stdin-only</text>
+    <line data-graph-role="decoration" x1="462.0" y1="508.0" x2="492.0" y2="508.0" stroke="#38bdf8" stroke-width="2.3" marker-end="url(#arrowC)"/>
+    <text data-graph-role="decoration" x="502.0" y="512.0" class="legend">sanitized disk metadata</text>
+    <line data-graph-role="decoration" x1="675.44" y1="508.0" x2="705.44" y2="508.0" stroke="#f59e0b" stroke-width="2.3" stroke-dasharray="5,3" marker-end="url(#arrowF)"/>
+    <text data-graph-role="decoration" x="715.44" y="512.0" class="legend">read-only process guard</text>
+  </g>
+  <g id="footer" data-graph-role="reserved" data-graph-bounds="44,546,758,562">
+  <text x="44.0" y="558.0" class="footnote">Backends: macOS security -i (stdin) · Linux secret-tool --collection=login · Windows advapi32 P/Invoke</text>
+  </g>
+</svg>
