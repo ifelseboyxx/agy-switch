@@ -6,6 +6,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [v0.1.1] - 2026-12-08
+
+### Highlights
+
+- First published GitHub Release package for `agy-switch` (zero-network, zero-runtime-dependency, OS-keyring-backed multi-account switcher for Google Antigravity CLI, App 2.0+, and IDE extensions; supersedes the unpublished `v0.1.0` tag).
+- Decouples release automation from devDependencies via `scripts/lib/dist-manifest.mts` with an AST import-graph guard, and synchronizes `src/core/constants.ts` `APP_VERSION` with `package.json` and `Formula/agy-switch.rb` during `pnpm release prepare` and `pnpm dist:check`.
+
+### Fixed
+
+- **scripts**: keep release tooling zero-dependency and sync APP_VERSION ([eff353a](https://github.com/ifelseboyxx/agy-switch/commit/eff353aa9ff1d655c0d6a0bd965004faaf1a07a9))
+
 ## [v0.1.0] - 2026-12-08
 
 ### Highlights
@@ -20,5 +31,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Offline Quota Memory & Companion Synergy (`src/quota/`)**: Timestamp-fenced passive reads of local `agy-hud` snapshots (0 ms, offline), per-account remembered remaining ratios with offline reset calculation, and explicit single-account live refresh via official `agy usage --json` (`quota`, `current --quota`, `use --quota`, TUI `[g]`).
 - **Diagnostics & Zero-Build Distribution**: Read-only `doctor` audit for Node runtime, OS keyring health, vault parity, and legacy plaintext files; standalone 4-file `dist/` build, Homebrew `Formula/agy-switch.rb`, SHA-256-verified `scripts/install.sh` / `scripts/install.ps1` installers, AST-level zero-network security fence, and `pnpm release` workflow (`prepare` / `tag` / `notes`).
 
-[Unreleased]: https://github.com/ifelseboyxx/agy-switch/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/ifelseboyxx/agy-switch/compare/v0.1.1...HEAD
+[v0.1.1]: https://github.com/ifelseboyxx/agy-switch/compare/v0.1.0...v0.1.1
 [v0.1.0]: https://github.com/ifelseboyxx/agy-switch/releases/tag/v0.1.0

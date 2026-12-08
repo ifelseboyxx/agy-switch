@@ -4,7 +4,7 @@ export declare function runCli(argv: readonly string[], deps?: CliRuntimeDeps): 
 export declare const ANTIGRAVITY_KEYRING_ACCOUNT = "antigravity";
 export declare const ANTIGRAVITY_KEYRING_SERVICE = "gemini";
 export declare const APP_NAME = "agy-switch";
-export declare const APP_VERSION = "0.1.0";
+export declare const APP_VERSION = "0.1.1";
 export declare const VAULT_KEYRING_SERVICE = "agy-switch-vault";
 export declare function isSupportedNodeVersion(version: string): boolean;
 export declare function normalizeAlias(raw: string): string;
