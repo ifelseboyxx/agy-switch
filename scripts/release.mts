@@ -18,10 +18,12 @@ import {
   collectGitCommitsSince,
   listLocalSemverTags,
   listRemoteSemverTags,
+  readAppVersionConstant,
   readPackageVersion,
   rollbackBranchIfCreated,
   runGitOrThrow,
   runPnpmCommand,
+  updateAppVersionConstant,
   updateJsonVersionPreservingFormat,
 } from './lib/release-git.mts';
 import {
@@ -150,7 +152,7 @@ function executePrepare(args: readonly string[], opts: ReleaseCliOptions): numbe
       [
         `[DRY RUN] Release prepare preview for ${nextTag} (current: ${pkgVersion}, prevTag: ${prevTag ?? 'none'})`,
         `Branch: ${noBranch ? curBranch : `release/${nextTag}`}`,
-        'Files to update: package.json, CHANGELOG.md, dist/*, Formula/agy-switch.rb',
+        'Files to update: package.json, src/core/constants.ts, CHANGELOG.md, dist/*, Formula/agy-switch.rb',
         '',
         '--- CHANGELOG.md preview ---',
         nextChangelog,
@@ -160,12 +162,14 @@ function executePrepare(args: readonly string[], opts: ReleaseCliOptions): numbe
   }
 
   const pkgPath = assertSafeRepoWriteTarget(rootDir, 'package.json');
+  const constantsPath = assertSafeRepoWriteTarget(rootDir, path.join('src', 'core', 'constants.ts'));
   const formulaPath = assertSafeRepoWriteTarget(rootDir, path.join('Formula', 'agy-switch.rb'), { allowMissing: true });
   const safeChangelogPath = assertSafeRepoWriteTarget(rootDir, 'CHANGELOG.md', { allowMissing: true });
   assertSafeRepoDistDir(rootDir);
 
   const fileSnapshots: FileSnapshot[] = [
     captureFileSnapshotSync(pkgPath),
+    captureFileSnapshotSync(constantsPath),
     captureFileSnapshotSync(formulaPath),
     captureFileSnapshotSync(safeChangelogPath),
   ];
@@ -180,6 +184,7 @@ function executePrepare(args: readonly string[], opts: ReleaseCliOptions): numbe
       createdBranch = true;
     }
     updateJsonVersionPreservingFormat(pkgPath, nextVersion);
+    updateAppVersionConstant(constantsPath, nextVersion);
     writeBufferAtomicRepoSync(safeChangelogPath, Buffer.from(nextChangelog, 'utf8'));
 
     if (opts.skipBuildAndDistCheck !== true) {
@@ -231,6 +236,10 @@ function executeTag(args: readonly string[], opts: ReleaseCliOptions): number {
 
   assertCleanWorkingTree(rootDir);
   const pkgVersion = readPackageVersion(rootDir);
+  const appVersion = readAppVersionConstant(rootDir);
+  if (pkgVersion !== appVersion) {
+    throw new Error(`Version mismatch: package.json=${pkgVersion} vs src/core/constants.ts=${appVersion}`);
+  }
   const tag = formatVersionTag(pkgVersion);
   const isPrerelease = isPrereleaseVersion(pkgVersion);
   const curBranch = runGitOrThrow(rootDir, ['rev-parse', '--abbrev-ref', 'HEAD']);

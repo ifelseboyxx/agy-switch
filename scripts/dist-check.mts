@@ -8,12 +8,13 @@ import { fileURLToPath } from 'node:url';
 import { parseSync } from 'oxc-parser';
 import ts from 'typescript';
 
+import { APP_VERSION } from '../src/core/constants.ts';
 import { isMainEntry } from '../src/core/fs-utils.ts';
 import { runBuild } from './build.mts';
+import { EXECUTABLE_REPO_PATHS, EXPECTED_DIST_FILES } from './lib/dist-manifest.mts';
 import { checkHomebrewFormula } from './sync-formula.mts';
 
-export const EXPECTED_DIST_FILES: readonly string[] = ['cli.mjs', 'index.d.mts', 'index.mjs', 'types.d.mts'];
-export const EXECUTABLE_REPO_PATHS: readonly string[] = ['dist/cli.mjs', 'scripts/install.sh'];
+export { EXECUTABLE_REPO_PATHS, EXPECTED_DIST_FILES };
 
 function sha256File(filePath: string): string {
   return createHash('sha256').update(readFileSync(filePath)).digest('hex');
@@ -162,6 +163,17 @@ function checkGitTrackedClean(rootDir: string): string[] {
   return [];
 }
 
+function checkVersionParity(rootDir: string): string[] {
+  const pkgPath = path.join(rootDir, 'package.json');
+  const pkg = JSON.parse(readFileSync(pkgPath, 'utf8')) as { version?: unknown };
+  if (typeof pkg.version !== 'string' || pkg.version !== APP_VERSION) {
+    return [
+      `Version mismatch between package.json (${String(pkg.version)}) and src/core/constants.ts (${APP_VERSION})`,
+    ];
+  }
+  return [];
+}
+
 export async function runDistCheck(
   rootDir: string = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'),
   options: { readonly requireGitClean?: boolean } = {},
@@ -171,6 +183,7 @@ export async function runDistCheck(
   try {
     await runBuild({ rootDir, outDir: freshDist, logLevel: 'silent' });
     return [
+      ...checkVersionParity(rootDir),
       ...compareDistTrees(path.join(rootDir, 'dist'), freshDist),
       ...verifyDistDeclarations(freshDist),
       ...checkExecutableBits(rootDir),

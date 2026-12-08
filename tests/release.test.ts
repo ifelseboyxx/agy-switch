@@ -4,6 +4,8 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+import { parseSync } from 'oxc-parser';
+
 import { extractReleaseNotes, updateChangelogContent } from '../scripts/lib/release-changelog.mts';
 import {
   findPreviousReleaseTag,
@@ -84,5 +86,36 @@ void describe('release tooling', () => {
 
     const withEmoji = valid.replace('First official public release', 'First official \u{1F680} public release');
     assert.throws(() => extractReleaseNotes(withEmoji, 'v0.1.0', null), /emoji/i);
+  });
+
+  void it('keeps scripts/release.mts import graph free of third-party node_modules dependencies', () => {
+    const queue = [path.join(ROOT_DIR, 'scripts', 'release.mts')];
+    const visited = new Set<string>();
+    const thirdParty: string[] = [];
+
+    while (queue.length > 0) {
+      const current = queue.pop();
+      if (current === undefined || visited.has(current)) continue;
+      visited.add(current);
+      const parsed = parseSync(current, fs.readFileSync(current, 'utf8'));
+      const specs = [
+        ...parsed.module.staticImports.map((imp) => imp.moduleRequest.value),
+        ...parsed.module.staticExports
+          .flatMap((exp) => exp.entries)
+          .map((entry) => entry.moduleRequest?.value)
+          .filter((v): v is string => typeof v === 'string'),
+      ];
+      for (const spec of specs) {
+        if (spec.startsWith('node:')) continue;
+        if (spec.startsWith('./') || spec.startsWith('../')) {
+          queue.push(path.resolve(path.dirname(current), spec));
+          continue;
+        }
+        thirdParty.push(`${path.relative(ROOT_DIR, current)} -> ${spec}`);
+      }
+    }
+
+    assert.deepEqual(thirdParty, []);
+    assert.equal(visited.size >= 5, true);
   });
 });
