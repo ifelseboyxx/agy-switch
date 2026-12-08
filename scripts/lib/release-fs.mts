@@ -3,7 +3,7 @@ import { chmodSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync,
 import path from 'node:path';
 
 import { lstatIfPresentSync } from '../../src/core/fs-utils.ts';
-import { EXPECTED_DIST_FILES } from '../dist-check.mts';
+import { EXPECTED_DIST_FILES } from './dist-manifest.mts';
 
 export interface FileSnapshot {
   readonly filePath: string;

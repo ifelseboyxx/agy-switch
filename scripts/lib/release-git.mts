@@ -42,6 +42,8 @@ export function runPnpmCommand(rootDir: string, args: readonly string[]): void {
   }
 }
 
+const APP_VERSION_CONST_RE = /^(export const APP_VERSION(?::\s*string)?\s*=\s*)'([^']+)';$/m;
+
 export function readPackageVersion(rootDir: string): string {
   const pkgPath = path.join(rootDir, 'package.json');
   const pkg = JSON.parse(readFileSync(pkgPath, 'utf8')) as { version?: unknown };
@@ -49,6 +51,26 @@ export function readPackageVersion(rootDir: string): string {
     throw new Error('package.json must declare a non-empty string version.');
   }
   return pkg.version;
+}
+
+export function readAppVersionConstant(rootDir: string): string {
+  const constantsPath = path.join(rootDir, 'src', 'core', 'constants.ts');
+  const raw = readFileSync(constantsPath, 'utf8');
+  const match = APP_VERSION_CONST_RE.exec(raw);
+  if (!match?.[2]) {
+    throw new Error('Failed to locate APP_VERSION constant in src/core/constants.ts.');
+  }
+  return match[2];
+}
+
+export function updateAppVersionConstant(filePath: string, nextVersion: string): void {
+  const raw = readFileSync(filePath, 'utf8');
+  const match = APP_VERSION_CONST_RE.exec(raw);
+  if (!match?.[1]) {
+    throw new Error(`Failed to locate APP_VERSION constant in ${filePath}.`);
+  }
+  const updated = raw.replace(APP_VERSION_CONST_RE, `${match[1]}'${nextVersion}';`);
+  writeBufferAtomicRepoSync(filePath, Buffer.from(updated, 'utf8'));
 }
 
 export function updateJsonVersionPreservingFormat(filePath: string, nextVersion: string): void {

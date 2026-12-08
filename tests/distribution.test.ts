@@ -16,7 +16,9 @@ const INSTALL_PS1 = path.join(ROOT_DIR, 'scripts', 'install.ps1');
 const PACKAGE_JSON = path.join(ROOT_DIR, 'package.json');
 
 void describe('distribution artifacts', () => {
-  void it('keeps Formula/agy-switch.rb synchronized with package.json and dist/cli.mjs', () => {
+  void it('keeps Formula/agy-switch.rb and APP_VERSION synchronized with package.json and dist/cli.mjs', () => {
+    const pkg = JSON.parse(fs.readFileSync(PACKAGE_JSON, 'utf8')) as { version?: string };
+    assert.equal(pkg.version, APP_VERSION);
     assert.deepEqual(checkHomebrewFormula(ROOT_DIR), []);
   });
 
