@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { mkdirSync, readdirSync, renameSync, rmdirSync, rmSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readdirSync, renameSync, rmdirSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -17,10 +17,26 @@ export interface BuildOptions {
   readonly logLevel?: LogLevel;
 }
 
+function isWithinDir(parentDir: string, childDir: string): boolean {
+  const rel = path.relative(parentDir, childDir);
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+}
+
+function moveFileSync(srcPath: string, dstPath: string): void {
+  try {
+    renameSync(srcPath, dstPath);
+  } catch (err: unknown) {
+    if ((err as NodeJS.ErrnoException).code !== 'EXDEV') throw err;
+    copyFileSync(srcPath, dstPath);
+    rmSync(srcPath, { force: true });
+  }
+}
+
 export async function runBuild(options: BuildOptions = {}): Promise<string> {
   const rootDir = path.resolve(options.rootDir ?? DEFAULT_ROOT_DIR);
   const outDir = path.resolve(options.outDir ?? path.join(rootDir, 'dist'));
-  const stagingParent = path.join(rootDir, CACHE_BUILD_REL_DIR);
+  const useRepoCache = isWithinDir(rootDir, outDir);
+  const stagingParent = useRepoCache ? path.join(rootDir, CACHE_BUILD_REL_DIR) : path.dirname(outDir);
   const stagingDir = path.join(stagingParent, `.staging-${process.pid}-${randomBytes(6).toString('hex')}`);
 
   mkdirSync(stagingDir, { recursive: true });
@@ -47,7 +63,7 @@ export async function runBuild(options: BuildOptions = {}): Promise<string> {
     mkdirSync(outDir, { recursive: true });
     const stagedNames = new Set(readdirSync(stagingDir));
     for (const fileName of stagedNames) {
-      renameSync(path.join(stagingDir, fileName), path.join(outDir, fileName));
+      moveFileSync(path.join(stagingDir, fileName), path.join(outDir, fileName));
     }
     for (const existing of readdirSync(outDir)) {
       if (!stagedNames.has(existing)) {
@@ -57,10 +73,12 @@ export async function runBuild(options: BuildOptions = {}): Promise<string> {
     return outDir;
   } finally {
     rmSync(stagingDir, { recursive: true, force: true });
-    try {
-      rmdirSync(stagingParent);
-    } catch {
-      // Keep staging parent intact if another build is concurrently using it.
+    if (useRepoCache) {
+      try {
+        rmdirSync(stagingParent);
+      } catch {
+        // Keep staging parent intact if another build is concurrently using it.
+      }
     }
   }
 }
