@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, execSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -35,15 +35,13 @@ void describe('distribution artifacts', () => {
       for (const file of ['cli.mjs', 'index.mjs', 'index.d.mts', 'types.d.mts']) {
         fs.writeFileSync(path.join(distDir, file), '// ok\n', 'utf8');
       }
-      const shellBin = process.platform === 'win32' ? 'cmd.exe' : '/bin/sh';
-      const shellArgs = process.platform === 'win32' ? ['/d', '/s', '/c', prepack] : ['-c', prepack];
       // Positive control: all 4 artifacts present -> prepack succeeds.
-      execFileSync(shellBin, shellArgs, { cwd: tmpDir, encoding: 'utf8', timeout: 5000 });
+      execSync(prepack, { cwd: tmpDir, encoding: 'utf8', stdio: 'pipe', timeout: 5000 });
 
       // Missing dist/types.d.mts must fail prepack.
       fs.unlinkSync(path.join(distDir, 'types.d.mts'));
       assert.throws(() => {
-        execFileSync(shellBin, shellArgs, { cwd: tmpDir, encoding: 'utf8', stdio: 'pipe', timeout: 5000 });
+        execSync(prepack, { cwd: tmpDir, encoding: 'utf8', stdio: 'pipe', timeout: 5000 });
       });
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
