@@ -17,7 +17,7 @@
 
 [账号安全边界](#账号安全边界) · [安装方式](#安装方式) · [界面预览](#界面预览) · [命令一览](#命令一览) · [配套工具](#配套工具) · [English](README.md)
 
-<img src="assets/preview.png" width="100%" alt="agy-switch 零闪烁终端交互面板：原生终端 Logo、运行进程提醒、多账号配额展示与一键撤销切换">
+<img src="assets/preview.zh-CN.png" width="100%" alt="agy-switch 零闪烁终端交互面板：原生终端 Logo、运行进程提醒、多账号配额展示与一键撤销切换">
 <br>
 <sub>零闪烁终端交互面板（<code>agy-switch</code>）：原生终端 Logo（Kitty / iTerm2 / TrueColor）、离线配额记忆与一键撤销切换</sub>
 
@@ -34,7 +34,7 @@
 Google 对非官方客户端和异常自动化流量风控非常严格。`agy-switch` 追求的是**零额外网络指纹、零客户端篡改痕迹**：
 
 <div align="center">
-<img src="assets/security-architecture.svg" width="100%" alt="agy-switch 零网络物理隔离架构图：仅官方 Antigravity 与 Google 通信，agy-switch 仅通过 stdin 在系统原生钥匙串内原子切换，磁盘仅存脱敏元数据">
+<img src="assets/security-architecture.zh-CN.svg" width="100%" alt="agy-switch 零网络物理隔离架构图：仅官方 Antigravity 与 Google 通信，agy-switch 仅通过 stdin 在系统原生钥匙串内原子切换，磁盘仅存脱敏元数据">
 </div>
 
 ### 与常见多账号切换方案的安全对比
@@ -128,19 +128,19 @@ npm install -g github:ifelseboyxx/agy-switch
 直接输入 `agy-switch` 即可进入**零闪烁交互面板**（默认英文界面，支持 `agy-switch --lang zh` 或 `-l zh` 切换中文界面；采用备选屏幕缓冲 + DEC 2026 同步帧绘制，退出时原样恢复终端历史、不刷屏不抖动；在支持的终端内原生渲染像素级 Logo——依次支持 Kitty 图形协议、iTerm2 内联图与 TrueColor 半块字符，窄窗自动折叠、自动适配深浅色主题，遵循 `NO_COLOR` 与 `REDUCED_MOTION=1`）：
 
 ```text
-┌  ◆ agy-switch v0.1.0  ·  Zero-Network · OS Keyring
+┌  ◆ agy-switch v0.1.1  · 零网络请求 · 系统原生钥匙串
 │
-│  Active  ● work <alex.work@acme.example> · vaulted
-│  Notice  ! agy CLI running
-│  Quota   Gemini 5h 32% (2h42m) · 7d 83% (6d21h)  |  Claude/GPT 100%  · 1m ago
+│  当前  ● work <alex.work@acme.example> · 已保存
+│  提示  ! agy CLI 运行中
+│  额度  Gemini 5h 32% (2h42m) · 7d 83% (6d21h)  |  Claude/GPT 100%  · 1分钟前
 │
-│    1 ● work      alex.work@acme.example   G 5h 32% · 7d 83%    4m ago
-│ ›  2 ○ personal  alex.dev@example.com     G 5h 98% · 7d 95%    15h ago
-│    3 ○ lab       alex.lab@example.org     100% (reset)         3d ago
+│    1 ● work      alex.work@acme.example   G 5h 32% · 7d 83%   4分钟前
+│ ›  2 ○ personal  alex.dev@example.com     G 5h 98% · 7d 95%   15小时前
+│    3 ○ lab       alex.lab@example.org     100% (已重置)       3天前
 │
-│  ✓ Switched personal -> work <alex.work@acme.example> · synced "personal"
+│  ✓ 已切换 personal -> work <alex.work@acme.example> · 已同步 "personal"
 │
-└  [↑↓/1-9] Move  [Enter] Switch  [g] Quota  [u] Undo -> personal  [a] Add  [r] Rename  [d] Remove  [q] Quit
+└  [↑↓/1-9] 移动  [Enter] 切换  [g] 额度  [u] 撤销 -> personal  [a] 添加  [r] 重命名  [d] 删除  [q] 退出
 ```
 
 ### 把复杂留给工具，把简单留给用户
