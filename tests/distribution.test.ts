@@ -6,7 +6,7 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { checkHomebrewFormula } from '../scripts/sync-formula.mts';
+import { checkHomebrewFormula, renderHomebrewFormula } from '../scripts/sync-formula.mts';
 import { APP_NAME, APP_VERSION } from '../src/core/constants.ts';
 
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -20,6 +20,19 @@ void describe('distribution artifacts', () => {
     const pkg = JSON.parse(fs.readFileSync(PACKAGE_JSON, 'utf8')) as { version?: string };
     assert.equal(pkg.version, APP_VERSION);
     assert.deepEqual(checkHomebrewFormula(ROOT_DIR), []);
+  });
+
+  void it('renders a Homebrew-audit-clean formula without redundant version or deprecated Formula[...].opt_bin', () => {
+    const rendered = renderHomebrewFormula('1.2.3', 'a'.repeat(64));
+    assert.equal(
+      rendered.includes('url "https://github.com/ifelseboyxx/agy-switch/releases/download/v1.2.3/agy-switch.mjs",'),
+      true,
+    );
+    assert.equal(rendered.includes('using: :nounzip'), true);
+    assert.equal(rendered.includes(`sha256 "${'a'.repeat(64)}"`), true);
+    assert.equal(/^\s*version\s+"/m.test(rendered), false);
+    assert.equal(rendered.includes('formula_opt_bin("node")'), true);
+    assert.equal(rendered.includes('Formula["node"].opt_bin'), false);
   });
 
   void it('uses a zero-devDependency prepack check that verifies all 4 dist artifacts including types.d.mts', () => {

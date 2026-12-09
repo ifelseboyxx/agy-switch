@@ -15,6 +15,7 @@ import {
   resolveNextVersion,
 } from '../scripts/lib/release-version.mts';
 import { runReleaseCli } from '../scripts/release.mts';
+import { parsePeeledRemoteTagCommit, resolveRemoteReleaseMeta } from '../scripts/verify-release-ref.mts';
 
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -67,6 +68,8 @@ void describe('release tooling', () => {
     assert.equal(code, 0, errors.join(''));
     const output = chunks.join('');
     assert.equal(output.includes('## Install or Upgrade (Zero-Build)'), true);
+    assert.equal(output.includes('brew install ifelseboyxx/tap/agy-switch'), true);
+    assert.equal(output.includes('brew tap ifelseboyxx/agy-switch'), false);
     assert.equal(output.includes('--version v0.1.0'), true);
     assert.equal(output.includes('### Highlights'), true);
     assert.equal(output.includes('agy-switch.mjs'), true);
@@ -88,8 +91,64 @@ void describe('release tooling', () => {
     assert.throws(() => extractReleaseNotes(withEmoji, 'v0.1.0', null), /emoji/i);
   });
 
-  void it('keeps scripts/release.mts import graph free of third-party node_modules dependencies', () => {
-    const queue = [path.join(ROOT_DIR, 'scripts', 'release.mts')];
+  void it('peels remote tag commits and computes latest/prev release metadata consistently', () => {
+    const tagObjSha = '1'.repeat(40);
+    const commitSha = 'a'.repeat(40);
+    const otherSha = 'b'.repeat(40);
+
+    const annotatedLsRemote = `${tagObjSha}\trefs/tags/v0.1.1\n${commitSha}\trefs/tags/v0.1.1^{}\n`;
+    const lightweightLsRemote = `${commitSha}\trefs/tags/v0.1.1\n`;
+
+    assert.equal(parsePeeledRemoteTagCommit(annotatedLsRemote, 'v0.1.1'), commitSha);
+    assert.equal(parsePeeledRemoteTagCommit(lightweightLsRemote, 'v0.1.1'), commitSha);
+    assert.equal(parsePeeledRemoteTagCommit('', 'v0.1.1'), null);
+
+    // Positive control: matching peeled commit resolves metadata cleanly.
+    const latestMeta = resolveRemoteReleaseMeta({
+      tag: 'v0.1.1',
+      verifiedCommit: commitSha,
+      tagLsRemoteOutput: annotatedLsRemote,
+      remoteTags: ['v0.1.0', 'v0.1.1', 'v0.2.0-rc.1'],
+    });
+    assert.deepEqual(latestMeta, { prevTag: 'v0.1.0', isPrerelease: false, isLatest: true });
+
+    const nonLatestMeta = resolveRemoteReleaseMeta({
+      tag: 'v0.1.1',
+      verifiedCommit: commitSha,
+      tagLsRemoteOutput: lightweightLsRemote,
+      remoteTags: ['v0.1.0', 'v0.1.1', 'v0.2.0'],
+    });
+    assert.deepEqual(nonLatestMeta, { prevTag: 'v0.1.0', isPrerelease: false, isLatest: false });
+
+    // Refusals: mismatched commit or missing tag must throw.
+    assert.throws(
+      () =>
+        resolveRemoteReleaseMeta({
+          tag: 'v0.1.1',
+          verifiedCommit: otherSha,
+          tagLsRemoteOutput: annotatedLsRemote,
+          remoteTags: ['v0.1.1'],
+        }),
+      /expected/i,
+    );
+    assert.throws(
+      () =>
+        resolveRemoteReleaseMeta({
+          tag: 'v0.1.1',
+          verifiedCommit: commitSha,
+          tagLsRemoteOutput: '',
+          remoteTags: ['v0.1.1'],
+        }),
+      /missing/i,
+    );
+  });
+
+  void it('keeps release scripts import graph free of third-party node_modules dependencies', () => {
+    const queue = [
+      path.join(ROOT_DIR, 'scripts', 'release.mts'),
+      path.join(ROOT_DIR, 'scripts', 'sync-homebrew-tap.mts'),
+      path.join(ROOT_DIR, 'scripts', 'verify-release-ref.mts'),
+    ];
     const visited = new Set<string>();
     const thirdParty: string[] = [];
 
@@ -116,6 +175,6 @@ void describe('release tooling', () => {
     }
 
     assert.deepEqual(thirdParty, []);
-    assert.equal(visited.size >= 5, true);
+    assert.equal(visited.size >= 6, true);
   });
 });

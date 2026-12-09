@@ -6,7 +6,9 @@ import { fileURLToPath } from 'node:url';
 import { isMainEntry } from '../src/core/fs-utils.ts';
 
 const DEFAULT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const REPO_URL = 'https://github.com/ifelseboyxx/agy-switch';
+export const FORMULA_REPO_URL: string = 'https://github.com/ifelseboyxx/agy-switch';
+export const FORMULA_ASSET_NAME: string = 'agy-switch.mjs';
+export const FORMULA_POSIX_PATH: string = 'Formula/agy-switch.rb';
 const FORMULA_REL_PATH = path.join('Formula', 'agy-switch.rb');
 const CLI_DIST_REL_PATH = path.join('dist', 'cli.mjs');
 
@@ -18,10 +20,9 @@ export function renderHomebrewFormula(version: string, sha256: string): string {
   return [
     'class AgySwitch < Formula',
     '  desc "Zero-network, OS-keyring-backed multi-account switcher for Google Antigravity"',
-    `  homepage "${REPO_URL}"`,
-    `  url "${REPO_URL}/releases/download/v${version}/agy-switch.mjs",`,
+    `  homepage "${FORMULA_REPO_URL}"`,
+    `  url "${FORMULA_REPO_URL}/releases/download/v${version}/${FORMULA_ASSET_NAME}",`,
     '      using: :nounzip',
-    `  version "${version}"`,
     `  sha256 "${sha256}"`,
     '  license "MIT"',
     '',
@@ -31,7 +32,7 @@ export function renderHomebrewFormula(version: string, sha256: string): string {
     '    libexec.install "agy-switch.mjs" => "cli.mjs"',
     '    (bin/"agy-switch").write <<~EOS',
     '      #!/bin/sh',
-    '      exec "#{Formula["node"].opt_bin}/node" "#{libexec}/cli.mjs" "$@"',
+    '      exec "#{formula_opt_bin("node")}/node" "#{libexec}/cli.mjs" "$@"',
     '    EOS',
     '  end',
     '',

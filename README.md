@@ -75,8 +75,7 @@ Requires **Node.js `^22.20.0 || >=24.0.0`** on macOS, Linux, or Windows, and Goo
 ### 1. Homebrew (Recommended on macOS / Linux)
 
 ```bash
-brew tap ifelseboyxx/agy-switch https://github.com/ifelseboyxx/agy-switch
-brew install agy-switch
+brew install ifelseboyxx/tap/agy-switch
 ```
 
 Upgrade / uninstall:
@@ -84,6 +83,12 @@ Upgrade / uninstall:
 ```bash
 brew upgrade agy-switch
 brew uninstall agy-switch
+```
+
+Migrating from the legacy `ifelseboyxx/agy-switch` tap:
+
+```bash
+brew uninstall agy-switch && brew untap ifelseboyxx/agy-switch && brew install ifelseboyxx/tap/agy-switch
 ```
 
 ### 2. One-Line Script (`curl` / PowerShell)
@@ -227,3 +232,13 @@ Then run `/hud setup` inside `agy` to activate it immediately.
 ## License
 
 [MIT](./LICENSE)
+
+## Star History
+
+<a href="https://star-history.com/#ifelseboyxx/agy-switch&Date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=ifelseboyxx/agy-switch&type=Date&theme=dark" />
+    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=ifelseboyxx/agy-switch&type=Date&theme=light" />
+    <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=ifelseboyxx/agy-switch&type=Date" />
+  </picture>
+</a>

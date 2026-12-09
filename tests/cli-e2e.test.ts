@@ -61,6 +61,9 @@ void describe('CLI integration (in-process + built artifact)', () => {
       const keyring = createMemoryKeyring();
       const secretA = makeBlob('alpha@example.com', 'secret-at-alpha', 'secret-rt-alpha');
       const secretB = makeBlob('beta@example.com', 'secret-at-beta', 'secret-rt-beta');
+      const nowMs = Date.now();
+      const reset5hMs = nowMs + 5 * 60 * 60 * 1000;
+      const resetWeeklyMs = nowMs + 7 * 24 * 60 * 60 * 1000;
       const service = createAccountSwitcherService({
         keyring,
         switchHome,
@@ -69,20 +72,20 @@ void describe('CLI integration (in-process + built artifact)', () => {
         isOfficialCliAvailable: () => true,
         fetchOfficialUsage: () =>
           Promise.resolve({
-            capturedAt: '2026-12-08T09:00:00.000Z',
+            capturedAt: new Date(nowMs).toISOString(),
             source: 'agy-usage',
             buckets: [
               {
                 id: 'gemini-5h',
                 remainingFraction: 0.75,
-                resetTimeIso: '2026-12-08T14:00:00Z',
-                resetTimeSec: Date.parse('2026-12-08T14:00:00Z') / 1000,
+                resetTimeIso: new Date(reset5hMs).toISOString(),
+                resetTimeSec: Math.floor(reset5hMs / 1000),
               },
               {
                 id: 'gemini-weekly',
                 remainingFraction: 0.91,
-                resetTimeIso: '2026-12-15T05:00:00Z',
-                resetTimeSec: Date.parse('2026-12-15T05:00:00Z') / 1000,
+                resetTimeIso: new Date(resetWeeklyMs).toISOString(),
+                resetTimeSec: Math.floor(resetWeeklyMs / 1000),
               },
             ],
           }),
