@@ -83,6 +83,8 @@ jobs:
     needs: [gate]
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      is_latest: ${{ steps.publish_release.outputs.is_latest }}
     concurrency:
       group: release-publish-latest
       cancel-in-progress: false
@@ -109,6 +111,7 @@ jobs:
             exit 1
           fi
       - name: Create or update GitHub Release
+        id: publish_release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ github.ref_name }}
@@ -120,30 +123,10 @@ jobs:
           API_OUT="$(mktemp)"
           trap 'rm -f "$NOTES_FILE" "$API_OUT"' EXIT
 
-          # Verify the remote tag still resolves to the exact gate-verified commit before publishing
-          REMOTE_TAG_LINES="$(git ls-remote origin "refs/tags/${RELEASE_TAG}" "refs/tags/${RELEASE_TAG}^{}")"
-          REMOTE_TAG_COMMIT="$(printf '%s\n' "$REMOTE_TAG_LINES" | awk -v ref="refs/tags/${RELEASE_TAG}" '
-            $2 == ref "^{}" { peeled=$1 }
-            $2 == ref { direct=$1 }
-            END { print (peeled != "" ? peeled : direct) }
-          ')"
-          if [ -z "$VERIFIED_COMMIT" ] || [ -z "$REMOTE_TAG_COMMIT" ] || [ "$REMOTE_TAG_COMMIT" != "$VERIFIED_COMMIT" ]; then
-            echo "Refusing to publish: remote tag ${RELEASE_TAG} resolves to '${REMOTE_TAG_COMMIT:-missing}', expected gate-verified commit '${VERIFIED_COMMIT:-missing}'." >&2
-            exit 1
-          fi
-
-          # Serialized under release-publish-latest: compute latest pointer freshly inside the critical section
-          REMOTE_TAGS="$(git ls-remote --tags --refs origin 'v*' | awk '{sub("^refs/tags/", "", $2); print $2}')"
-          META="$(REMOTE_TAGS="$REMOTE_TAGS" node --input-type=module -e "
-            import { findPreviousReleaseTag, isHighestStableTag, isPrereleaseVersion } from './scripts/lib/release-version.mts';
-            const tag = process.env.RELEASE_TAG || '';
-            const tags = (process.env.REMOTE_TAGS || '').split(/\r?\n/).filter(Boolean);
-            const prev = findPreviousReleaseTag(tag, tags) || '';
-            const pre = isPrereleaseVersion(tag) ? 'true' : 'false';
-            const latest = isHighestStableTag(tag, tags) ? 'true' : 'false';
-            process.stdout.write(prev + '|' + pre + '|' + latest);
-          ")"
+          # Verify the remote tag still resolves to the exact gate-verified commit and compute latest pointer inside the critical section
+          META="$(node scripts/verify-release-ref.mts)"
           IFS='|' read -r PREV_TAG IS_PRERELEASE IS_LATEST <<< "$META"
+          echo "is_latest=${IS_LATEST}" >> "$GITHUB_OUTPUT"
 
           node scripts/release.mts notes "$RELEASE_TAG" \
             --out "$NOTES_FILE" \
@@ -180,6 +163,63 @@ jobs:
             cat "$API_OUT" >&2
             exit 1
           fi
+
+  sync-homebrew-tap:
+    name: Sync Homebrew tap (when HOMEBREW_TAP_TOKEN is configured)
+    needs: [gate, publish-github-release]
+    if: needs.gate.outputs.is_prerelease != 'true' && needs.publish-github-release.outputs.is_latest == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: release-sync-homebrew-tap
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    steps:
+      - name: Check HOMEBREW_TAP_TOKEN availability
+        id: tap_token
+        env:
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "$TAP_TOKEN" ]; then
+            echo "HOMEBREW_TAP_TOKEN not configured; skipping Homebrew tap sync."
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.tap_token.outputs.configured == 'true'
+        with:
+          ref: ${{ needs.gate.outputs.verified_commit }}
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: steps.tap_token.outputs.configured == 'true'
+        with:
+          node-version: '22'
+      - name: Verify remote tag and latest release status
+        id: verify_ref
+        if: steps.tap_token.outputs.configured == 'true'
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+          VERIFIED_COMMIT: ${{ needs.gate.outputs.verified_commit }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          META="$(node scripts/verify-release-ref.mts)"
+          IFS='|' read -r _ IS_PRERELEASE IS_LATEST <<< "$META"
+          echo "is_prerelease=${IS_PRERELEASE}" >> "$GITHUB_OUTPUT"
+          echo "is_latest=${IS_LATEST}" >> "$GITHUB_OUTPUT"
+      - name: Sync Formula/agy-switch.rb to ifelseboyxx/homebrew-tap
+        if: steps.tap_token.outputs.configured == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          RELEASE_TAG: ${{ github.ref_name }}
+          IS_PRERELEASE: ${{ steps.verify_ref.outputs.is_prerelease }}
+          IS_LATEST: ${{ steps.verify_ref.outputs.is_latest }}
+        shell: bash
+        run: node scripts/sync-homebrew-tap.mts
 
   publish-npm:
     name: Publish to npm (when NPM_TOKEN is configured)

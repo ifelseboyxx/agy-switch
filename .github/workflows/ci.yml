@@ -44,3 +44,19 @@ jobs:
         run: pnpm dist:check --git-clean
       - name: Run full verification suite
         run: pnpm verify --skip-build
+      - name: Lint Homebrew formula with brew style (macOS)
+        if: matrix.os == 'macos-latest'
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          BREW_BIN="$(command -v brew || true)"
+          if [ -z "$BREW_BIN" ] && [ -x /opt/homebrew/bin/brew ]; then
+            BREW_BIN=/opt/homebrew/bin/brew
+          fi
+          if [ -z "$BREW_BIN" ]; then
+            echo "Homebrew is not available on macos-latest runner." >&2
+            exit 1
+          fi
+          "$BREW_BIN" style Formula/agy-switch.rb

@@ -60,7 +60,7 @@ pnpm release prepare current --no-branch --regenerate-changelog
    ```bash
    git push origin vX.Y.Z
    ```
-4. Monitor the `Release` workflow (`gate` -> `publish-github-release` -> `publish-npm`) and verify the published GitHub Release notes, `agy-switch.mjs`, and `SHA256SUMS.txt` assets.
+4. Monitor the `Release` workflow (`gate` -> `publish-github-release` -> `sync-homebrew-tap` & `publish-npm`) and verify the published GitHub Release notes, `agy-switch.mjs`, `SHA256SUMS.txt` assets, and synced `ifelseboyxx/homebrew-tap` formula.
 
 ## Prerelease Flow (`rc` / `beta`)
 
@@ -71,7 +71,7 @@ pnpm release tag
 git push origin v0.2.0-rc.1
 ```
 
-- Prereleases are published with `--prerelease=true --latest=false` (and `--tag next` when `NPM_TOKEN` is configured) and diff from the immediately preceding tag.
+- Prereleases are published with `--prerelease=true --latest=false` (and `--tag next` when `NPM_TOKEN` is configured), skip `sync-homebrew-tap` so stable Homebrew users never receive prerelease formulae, and diff from the immediately preceding tag.
 - When cutting the final stable `v0.2.0`, `pnpm release prepare minor` (or `patch` from `0.2.0-rc.N`) rolls all commits since the previous stable tag into `## [v0.2.0]` and removes superseded `v0.2.0-*` sections from `CHANGELOG.md`.
 
 ## Recovery and User Rollback
@@ -80,7 +80,7 @@ git push origin v0.2.0-rc.1
   ```bash
   git checkout main && git branch -D release/vX.Y.Z && git restore package.json CHANGELOG.md Formula/agy-switch.rb dist/
   ```
-- **Workflow rerun after transient failure**: Re-run the failed `Release` workflow job in GitHub Actions. `publish-github-release` checks `GET /repos/{owner}/{repo}/releases/tags/{tag}` (`200` -> `gh release edit` + `gh release upload --clobber`, `404` -> `gh release create --verify-tag`) idempotently without duplicating notes.
+- **Workflow rerun after transient failure**: Re-run only the latest failed `Release` workflow job in GitHub Actions (do not re-run a superseded older tag's `sync-homebrew-tap` job, because Actions concurrency retains only a single pending run per group). `publish-github-release` checks `GET /repos/{owner}/{repo}/releases/tags/{tag}` (`200` -> `gh release edit` + `gh release upload --clobber`, `404` -> `gh release create --verify-tag`) idempotently without duplicating notes, and `sync-homebrew-tap` compares remote `Formula/agy-switch.rb` content before writing so reruns are no-ops once synced.
 - **Bug discovered after publishing `vX.Y.Z`**: Do not delete or move `vX.Y.Z`. Cut a forward patch release (`vX.Y.(Z+1)`).
 - **User rollback**: Users can immediately pin a prior release tag:
   ```bash
@@ -121,3 +121,12 @@ Split creation and immutability into two rulesets so admin creation bypass never
 ### 3. GitHub Immutable Releases (Defense-in-Depth)
 
 Enable **Repository Settings -> General -> Releases -> Enable release immutability** so published release tags and assets are cryptographically locked while release notes, `--prerelease`, and `--latest` remain editable on idempotent CI reruns.
+
+### 4. Automated Homebrew Tap Sync (`HOMEBREW_TAP_TOKEN`)
+
+`sync-homebrew-tap` automatically pushes verified `Formula/agy-switch.rb` updates to `ifelseboyxx/homebrew-tap` on the highest stable release (`is_prerelease == false` and `is_latest == true`, evaluated against remote `v*` Git tags to stay consistent with GitHub Release `--latest`) via `scripts/sync-homebrew-tap.mts`:
+
+1. Create a Fine-grained Personal Access Token scoped strictly to repository `ifelseboyxx/homebrew-tap` with only **Contents: Read and write** permission.
+2. Add it under **Repository Settings -> Secrets and variables -> Actions -> New repository secret** as `HOMEBREW_TAP_TOKEN` (optional hardening: store it inside a tag-protected GitHub Environment restricted to `v*` tags and bind `environment:` on `sync-homebrew-tap`).
+3. When `HOMEBREW_TAP_TOKEN` is absent, `sync-homebrew-tap` short-circuits and exits cleanly with a skip notice rather than failing the release workflow.
+4. Because `is_latest` evaluates raw remote `v*` Git tags, if a higher stable tag fails partway, re-run that tag's workflow (or cut a forward patch release) rather than expecting an older tag to update the tap.
