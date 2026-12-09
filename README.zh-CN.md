@@ -75,8 +75,7 @@ pnpm validate
 ### 1. Homebrew（推荐 · macOS / Linux）
 
 ```bash
-brew tap ifelseboyxx/agy-switch https://github.com/ifelseboyxx/agy-switch
-brew install agy-switch
+brew install ifelseboyxx/tap/agy-switch
 ```
 
 升级与卸载：
@@ -84,6 +83,12 @@ brew install agy-switch
 ```bash
 brew upgrade agy-switch
 brew uninstall agy-switch
+```
+
+如此前通过旧版 `ifelseboyxx/agy-switch` tap 安装，可执行以下命令迁移：
+
+```bash
+brew uninstall agy-switch && brew untap ifelseboyxx/agy-switch && brew install ifelseboyxx/tap/agy-switch
 ```
 
 ### 2. 一键脚本安装（`curl` / PowerShell）
@@ -227,3 +232,13 @@ agy plugin install https://github.com/ifelseboyxx/agy-hud
 ## 许可证
 
 [MIT](./LICENSE)
+
+## Star 历史
+
+<a href="https://star-history.com/#ifelseboyxx/agy-switch&Date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=ifelseboyxx/agy-switch&type=Date&theme=dark" />
+    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=ifelseboyxx/agy-switch&type=Date&theme=light" />
+    <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=ifelseboyxx/agy-switch&type=Date" />
+  </picture>
+</a>
