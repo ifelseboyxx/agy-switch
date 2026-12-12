@@ -7,7 +7,7 @@ import { readVaultSecret } from '../keyring/chunked.ts';
 import { detectRunningAntigravityProcesses } from '../process/detector.ts';
 import { findAccountByCredential, readAccountIndexSync } from '../store/account-store.ts';
 import type { DoctorCheck, DoctorDeps, DoctorReport } from '../types.ts';
-import { assertVaultIdentityMatches } from './guards.ts';
+import { assertVaultIdentityMatches, matchesVaultFingerprints } from './guards.ts';
 
 export async function runDoctor(deps: DoctorDeps): Promise<DoctorReport> {
   const env = deps.env ?? process.env;
@@ -112,34 +112,37 @@ export async function runDoctor(deps: DoctorDeps): Promise<DoctorReport> {
       });
     }
 
-    let missingCount = 0;
-    let mismatchCount = 0;
+    const issues: string[] = [];
     for (const acc of accounts) {
+      let raw: string | null;
       try {
-        const raw = await readVaultSecret(deps.keyring, vaultService, acc.id);
-        if (raw === null) {
-          missingCount += 1;
-          continue;
-        }
-        const decoded = decodeCredentialOffline(raw);
-        assertVaultIdentityMatches(acc, decoded);
-        if (
-          decoded.tokenFingerprint !== acc.tokenFingerprint ||
-          decoded.payloadFingerprint !== acc.payloadFingerprint
-        ) {
-          mismatchCount += 1;
-        }
+        raw = await readVaultSecret(deps.keyring, vaultService, acc.id);
       } catch {
-        mismatchCount += 1;
+        issues.push(`"${acc.alias}" (unreadable, check keyring access and chunk integrity)`);
+        continue;
+      }
+      if (raw === null) {
+        issues.push(`"${acc.alias}" (missing)`);
+        continue;
+      }
+      const decoded = decodeCredentialOffline(raw);
+      try {
+        assertVaultIdentityMatches(acc, decoded);
+      } catch {
+        issues.push(`"${acc.alias}" (identity mismatch)`);
+        continue;
+      }
+      if (!matchesVaultFingerprints(acc, decoded)) {
+        issues.push(`"${acc.alias}" (fingerprint mismatch)`);
       }
     }
 
-    if (missingCount > 0 || mismatchCount > 0) {
+    if (issues.length > 0) {
       checks.push({
         id: 'vault-integrity',
         severity: 'fail',
-        summary: `Vault integrity issue (${missingCount} missing, ${mismatchCount} mismatched)`,
-        detail: 'Re-sign in to affected accounts and run "agy-switch save", or remove stale entries.',
+        summary: `Vault integrity issues in ${issues.length} of ${accounts.length} saved accounts`,
+        detail: `${issues.join(', ')}. For each missing or mismatched backup, sign in to that account and run "agy-switch save".`,
       });
     } else {
       checks.push({

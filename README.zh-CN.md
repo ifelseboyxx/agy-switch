@@ -25,16 +25,16 @@
 
 ## 为什么做这个
 
-手头同时有工作号和个人号时，官方每次切换都要先登出再走一遍浏览器登录，旧会话直接作废。但市面上不少多账号工具为了「顺手查配额、反代轮询」，引入了很高的 Google 封号风险：内置硬编码 OAuth 密钥、后台频繁轮询 Google 私有接口、做本地 API 转发、修改二进制或 `state.vscdb`、甚至把明文 `refresh_token` 直接扔在硬盘里。
+工作账号和个人账号共用同一个系统钥匙串登录项。反复登出、打开浏览器再登录，容易打断正在进行的工作。
 
-`agy-switch` 从第一天起就**把功能严格收束在多账号切换的理论安全天花板内**：彻底不发网络请求、不碰 Google OAuth、不落盘任何明文 Token。所有登录 100% 在官方 `agy` CLI 或 Antigravity App 内完成，`agy-switch` 只在操作系统原生钥匙串内部做凭据快照与原子切换。
+在官方 `agy` CLI 或 Antigravity App 完成登录后，`agy-switch` 可以把各账号的会话保存到系统钥匙串中。切换时，工具会核对旧会话的备份，写入目标凭据并回读校验。
 
 ## 账号安全边界
 
-Google 对非官方客户端和异常自动化流量风控非常严格。`agy-switch` 追求的是**零额外网络指纹、零客户端篡改痕迹**：
+切换账号在本机完成。手动刷新额度时，工具会调用官方 `agy usage`，由官方客户端发起网络请求。
 
 <div align="center">
-<img src="assets/security-architecture.zh-CN.svg" width="100%" alt="agy-switch 零网络物理隔离架构图：仅官方 Antigravity 与 Google 通信，agy-switch 仅通过 stdin 在系统原生钥匙串内原子切换，磁盘仅存脱敏元数据">
+<img src="assets/security-architecture.zh-CN.svg" width="100%" alt="agy-switch 凭据存储与网络访问示意图：仅官方 Antigravity 与 Google 通信，agy-switch 通过 stdin 写入钥匙串并回读校验，磁盘仅存脱敏元数据">
 </div>
 
 ### 与常见多账号切换方案的安全对比
@@ -48,17 +48,19 @@ Google 对非官方客户端和异常自动化流量风控非常严格。`agy-sw
 | **凭据存储位置** | **仅存系统原生钥匙串**（`agy-switch-vault`），**磁盘零 Token** | 明文 JSON / `.token` 落在 `~` 目录或私有数据库 |
 | **子进程传参防护** | **全程 stdin 管道**（`security -i` / `secret-tool` / PowerShell P/Invoke） | 命令行 `-w <token>` 传参（`ps aux` 直接可见） |
 | **运行中进程处理** | 检测 `agy` / `Antigravity.app` 并提示确认，仅优雅重启（**绝不强杀**） | 直接 `pkill -9` / `taskkill /F` 易损毁状态 |
-| **旧号刷新 Token 保护** | 切号前**自动回存刷新后的旧号凭据** + 回读 SHA-256 校验 + 异常自动回滚 | 直接覆盖活跃槽，静默丢掉刷新后的 Token |
+| **旧号刷新 Token 保护** | 切号前**自动回存刷新后的旧号凭据** + 回读 SHA-256 校验 + 写入或校验失败时尝试回滚 | 直接覆盖活跃槽，静默丢掉刷新后的 Token |
 | **第三方供应链依赖** | **0 运行时依赖**（单文件可审计产物 `dist/cli.mjs`） | 数十至上百个第三方 npm / Cargo / Electron 依赖 |
 
-> **合规提醒**：即便工具本身 100% 离线且无任何额外网络指纹，Google 条款仍禁止多号批量轮刷免费配额等滥用行为。请仅用于本人合法工作号 / 个人号的正常手动切换。
+请仅在自己的工作账号和个人账号之间手动切换，避免自动轮换账号刷取配额。
+
+> 如果工具检测到当前登录已变化，或已保存账号的备份缺失或不一致，操作会停止。先运行 `agy-switch current` 确认登录身份，再用 `agy-switch doctor` 查看受影响的别名。确认当前登录正确后，用 `agy-switch save` 更新备份。
 
 ### 自查验证
 
-安全边界不靠口头承诺，每一条都可以本地直接核验：
+可以在本机检查索引、钥匙串状态与源码约束。
 
 ```bash
-# 1. 查看本地磁盘索引（只含别名、离线解码邮箱与 SHA-256 指纹，不含任何 Token）
+# 1. 查看本地索引（含别名、邮箱、指纹、时间戳和可选的额度快照）
 cat ~/.gemini/agy-switch/accounts.json
 
 # 2. 只读体检：核验 Node 版本、系统钥匙串、Vault 完整性与历史明文文件冲突
@@ -128,7 +130,7 @@ npm install -g github:ifelseboyxx/agy-switch
 直接输入 `agy-switch` 即可进入**零闪烁交互面板**（默认英文界面，支持 `agy-switch --lang zh` 或 `-l zh` 切换中文界面；采用备选屏幕缓冲 + DEC 2026 同步帧绘制，退出时原样恢复终端历史、不刷屏不抖动；在支持的终端内原生渲染像素级 Logo——依次支持 Kitty 图形协议、iTerm2 内联图与 TrueColor 半块字符，窄窗自动折叠、自动适配深浅色主题，遵循 `NO_COLOR` 与 `REDUCED_MOTION=1`）：
 
 ```text
-┌  ◆ agy-switch v0.1.1  · 零网络请求 · 系统原生钥匙串
+┌  ◆ agy-switch v0.2.0  · 零网络请求 · 系统原生钥匙串
 │
 │  当前  ● work <alex.work@acme.example> · 已保存
 │  提示  ! agy CLI 运行中
@@ -145,11 +147,12 @@ npm install -g github:ifelseboyxx/agy-switch
 
 ### 把复杂留给工具，把简单留给用户
 
-- **渐进增强的安全额度展示**：默认 0 ms 纯离线，自动读取本机 `agy-hud` 新鲜快照（带防串号时间戳护栏）并将非敏感剩余比例与重置时间记入 `accounts.json`（0 Token），跨过重置窗口离线自动推算为 `100% (reset)`。若本机装有官方 `agy` CLI，面板内按 `[g]`（非阻塞异步、随时可 `Esc` 取消）或执行 `agy-switch quota` 即可通过官方 `agy usage --json` 刷新**当前活跃账号**实时额度；绝不后台轮询或遍历其他账号，纯桌面端环境自动隐藏无噪音。
-- **一键切回上个账号**：在任意终端输入 `agy-switch -`（如同 `cd -` / `git checkout -`），或在面板内按 `u` 立即撤销并切回刚才的账号。
-- **自动侦测官方登录（`add`）**：自动保护并归档当前未保存会话、清空活跃槽、本地离线监听系统钥匙串——只要在官方 `agy` 或 Antigravity App 完成登录即自动识别并预填默认别名；任意时刻按 `Esc` / `Ctrl+C` 秒级取消并恢复原账号。
-- **行内智能护栏**：切号时若检测到 `Antigravity.app` 运行，直接提供 `[Enter] 切换并优雅重启 App`；若当前会话尚未保存，直接提供 `[Enter] 自动保存并切换`，无需取消重来。
-- **高频顺手、危险难误碰**：数字键 `1-9` 与方向键快速选号；删除 Vault 账号必须显式按 `y`（回车不触发删除），按 `Esc` 立即收回，且不会退出当前登录态。
+- **渐进增强的安全额度展示**：默认离线，自动读取本机 `agy-hud` 新鲜快照（带防串号时间戳护栏）并将非敏感剩余比例与重置时间记入 `accounts.json`（0 Token），跨过重置窗口离线自动推算为 `100% (reset)`。若本机装有官方 `agy` CLI，面板内按 `[g]`（非阻塞异步、随时可 `Esc` 取消）或执行 `agy-switch quota` 即可通过官方 `agy usage --json` 刷新**当前活跃账号**实时额度；绝不后台轮询或遍历其他账号，纯桌面端环境自动隐藏无噪音。
+- **一键切回上个账号**：在任意终端输入 `agy-switch -`（如同 `cd -` / `git checkout -`），或在面板内按 `u` 切回上一个已保存的账号。重新打开面板或重命名账号后也能切回。
+- **首次保存**。在官方 agy CLI 或 Antigravity App 登录后，回到已打开的面板按 `s`，核对别名后按 Enter 保存，无需手动刷新。
+- **添加账号**。按 `a` 备份当前登录并清空活跃槽，在另一个终端或 App 登录，再核对检测到的账号和别名。按 Esc 取消时，如果活跃槽仍为空，工具会尝试恢复原账号。如果已登录新账号，工具会保留新登录，并提示是否需要保存。
+- **确认切换**。先核对切换方向，例如 `personal -> work`。如果当前登录尚未保存，按 Enter 会先保存再切换。若 App 正在运行，按 Enter 会请求重启，按 `s` 则仅切换账号。
+- **小窗口操作**。用方向键或数字键 `1-9` 选择账号，列表随光标滚动。删除备份需要按 `y` 确认，当前登录不受影响。窗口放不下完整确认内容时，请放大终端后继续，或按 Esc 取消。
 
 ### 日常上手 3 步
 
@@ -172,9 +175,9 @@ agy-switch use work --restart-app
 | :--- | :--- | :--- |
 | `agy-switch` | — | 打开零闪烁交互选择面板（非 TTY 自动回退为 `list`） |
 | `agy-switch -` | `use -` | 一键切回上一个活跃账号 |
-| `agy-switch use <target>` | `switch` | 原子切换系统钥匙串为目标账号（支持拼写纠错提示与自动回存旧号） |
+| `agy-switch use <target>` | `switch` | 切换到目标账号并回读校验（支持拼写纠错提示与自动回存旧号） |
 | `agy-switch save [alias]` | — | 将当前活跃会话快照存入系统钥匙串 Vault（省略别名时自动提取邮箱前缀） |
-| `agy-switch add [alias]` | — | 引导式官方登录（自动保护旧会话、本地自动侦测登录、取消自动回滚） |
+| `agy-switch add [alias]` | — | 引导式官方登录（自动保护旧会话、本地自动侦测登录、取消时保留已有的新登录） |
 | `agy-switch list [--json]` | `ls` | 列出已保存账号、当前激活会话及已记录额度（存在时展示） |
 | `agy-switch current [--quota] [--json]` | `whoami`, `status` | 查看当前系统钥匙串活跃会话、Vault 同步状态与额度 |
 | `agy-switch quota [--json]` | `usage` | 通过官方 `agy usage --json` 刷新当前活跃账号实时额度（无 CLI 时回退本地缓存） |
@@ -220,7 +223,7 @@ pnpm dist:check   # 校验预构建 dist/ 产物与 Homebrew Formula SHA-256 一
 如果你在 Antigravity CLI 日常对话中也想实时看清当前模型、剩余配额、上下文占用与 `/swarm` 子代理状态，推荐搭配同作者、同样坚守**零网络请求、零运行时依赖**标准的 **[`agy-hud`](https://github.com/ifelseboyxx/agy-hud)** 一起使用：
 
 - **核心能力**：常驻 `agy` CLI 输入框下方的实时终端状态栏，一目了然展示当前模型与思考强度、`Gemini` / `Claude/GPT` 的 5 小时与 7 天剩余配额、上下文预算进度条、吞吐延迟（`token/s`、`TTFT`、`Cache%`）、离线美元/人民币费用、增强 Git 变更统计、活跃工具 / Skills / MCP 与 `/swarm` 成员状态。
-- **与 `agy-switch` 天然联动**：装好 `agy-hud` 后，`agy-switch` 无需额外请求即可 0 延迟自动同步各账号最近额度与重置倒计时，切号时一眼看清哪个号还有余量。
+- **配额联动**：`agy-switch` 会在本机读取 `agy-hud` 的最近额度快照，显示已记录的剩余额度和重置倒计时。
 - **零构建一键安装**：
 
 ```bash
@@ -228,6 +231,10 @@ agy plugin install https://github.com/ifelseboyxx/agy-hud
 ```
 
 安装后在 `agy` 会话内输入 `/hud setup` 即可热重载生效。
+
+## 参与项目
+
+[贡献指南](CONTRIBUTING.md) · [私下报告安全问题](SECURITY.md)
 
 ## 许可证
 

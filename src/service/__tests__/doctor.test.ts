@@ -87,7 +87,9 @@ void describe('doctor', () => {
         detectProcesses: () => Promise.resolve([]),
       });
       assert.equal(report.ok, false);
-      assert.equal(report.checks.find((c) => c.id === 'vault-integrity')?.severity, 'fail');
+      const issue = report.checks.find((c) => c.id === 'vault-integrity');
+      assert.equal(issue?.severity, 'fail');
+      assert.match(issue?.detail ?? '', /alice.*missing.*agy-switch save/i);
     } finally {
       fs.rmSync(tmpRoot, { recursive: true, force: true });
     }

@@ -5,7 +5,6 @@ import { readAccountIndexSync, withActiveQuotaFloor, writeAccountIndexSync } fro
 import type {
   AccountQuotaSnapshot,
   AccountRecord,
-  CurrentStatus,
   DecodedCredentialSummary,
   KeyringBackend,
   PreparedAddSession,
@@ -14,7 +13,13 @@ import type {
   SaveAccountResult,
   SwitchAccountOptions,
 } from '../types.ts';
-import { checkUnsavedActiveGuard, detectAndCheckProcessGuard, isSameCredential } from './guards.ts';
+import {
+  buildCurrentStatus,
+  assertExpectedSession,
+  checkUnsavedActiveGuard,
+  detectAndCheckProcessGuard,
+  isSameCredential,
+} from './guards.ts';
 import { mergePassiveQuotaIfAvailable } from './quota-sync.ts';
 import { persistPostClearFloorOrRestore, syncDriftedTokenToVault } from './switch-commit.ts';
 
@@ -23,9 +28,13 @@ export interface AddFlowContext {
   readonly switchHome: string;
   readonly vaultService: string;
   readonly lockPath: string;
+  readonly verifyOutgoingSession: (account: AccountRecord | null, rawActive: string | null) => Promise<void>;
   readonly readActiveSecret: () => Promise<string | null>;
-  readonly buildCurrentStatus: (rawActive: string | null, accounts: readonly AccountRecord[]) => CurrentStatus;
-  readonly saveSecretIntoVaultLocked: (rawSecret: string, options?: SaveAccountOptions) => Promise<SaveAccountResult>;
+  readonly saveSecretIntoVaultLocked: (
+    rawSecret: string,
+    options: SaveAccountOptions,
+    previousAccountId?: string | null,
+  ) => Promise<SaveAccountResult>;
   readonly detectProcesses: () => Promise<readonly RunningProcessInfo[]>;
   readonly readPassiveQuota: (minUpdatedAtMs: number | null) => AccountQuotaSnapshot | null;
 }
@@ -38,12 +47,12 @@ export function createAddFlowHandlers(ctx: AddFlowContext): {
   return {
     async prepareAddAccount(options: SwitchAccountOptions = {}): Promise<PreparedAddSession> {
       return withFileLock(ctx.lockPath, async () => {
-        await detectAndCheckProcessGuard(ctx.detectProcesses, options);
-
         const rawActive = await ctx.readActiveSecret();
         let index = readAccountIndexSync(ctx.switchHome);
-        const status = ctx.buildCurrentStatus(rawActive, index.accounts);
+        const status = buildCurrentStatus(rawActive, index.accounts);
 
+        assertExpectedSession(status.credential, options.expectedActiveFingerprint);
+        await detectAndCheckProcessGuard(ctx.detectProcesses, options);
         let previousAccount = status.matchedAccount;
         let autoSavedAccount: AccountRecord | null = null;
         if (rawActive !== null && status.signedIn && status.unsaved && status.credential !== null) {
@@ -71,6 +80,7 @@ export function createAddFlowHandlers(ctx: AddFlowContext): {
           status.tokenDrifted
         ) {
           const synced = await syncDriftedTokenToVault({
+            switchHome: ctx.switchHome,
             keyring: ctx.keyring,
             vaultService: ctx.vaultService,
             index,
@@ -82,6 +92,7 @@ export function createAddFlowHandlers(ctx: AddFlowContext): {
           index = synced.index;
           previousAccount = synced.account;
         }
+        await ctx.verifyOutgoingSession(previousAccount, rawActive);
         const preClearIndex = withActiveQuotaFloor(index, nowIso);
         writeAccountIndexSync(ctx.switchHome, preClearIndex);
 
@@ -121,7 +132,7 @@ export function createAddFlowHandlers(ctx: AddFlowContext): {
             `Detected the same account (${newSummary.email ?? 'matching token'}). Sign in with a different Google account.`,
           );
         }
-        return ctx.saveSecretIntoVaultLocked(newRaw, options);
+        return ctx.saveSecretIntoVaultLocked(newRaw, options, prepared.previousAccount?.id ?? null);
       });
     },
 

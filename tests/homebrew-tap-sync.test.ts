@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
-import { fileURLToPath } from 'node:url';
 
+import { syncHomebrewFormula } from '../scripts/sync-formula.mts';
 import {
   decideHomebrewTapSync,
   type ParsedGhHttpResponse,
@@ -12,7 +13,6 @@ import {
   syncHomebrewTap,
 } from '../scripts/sync-homebrew-tap.mts';
 
-const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const VALID_SHA = 'a'.repeat(40);
 
 function makeRemoteFileResponse(
@@ -149,12 +149,17 @@ void describe('homebrew tap sync', () => {
     assert.throws(() => planWith(makeRemoteFileResponse(duplicateUrls)), /version/i);
   });
 
-  void it('executes syncHomebrewTap safely through gh api with fail-closed GET and redacted errors', () => {
-    const pkg = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'package.json'), 'utf8')) as { version: string };
-    const tag = `v${pkg.version}`;
+  void it('executes syncHomebrewTap safely through gh api with fail-closed GET and redacted errors', (t) => {
+    const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-switch-tap-'));
+    t.after(() => fs.rmSync(rootDir, { recursive: true, force: true }));
+    const tag = 'v0.1.2';
+    fs.writeFileSync(path.join(rootDir, 'package.json'), JSON.stringify({ version: tag.slice(1) }));
+    fs.mkdirSync(path.join(rootDir, 'dist'));
+    fs.writeFileSync(path.join(rootDir, 'dist', 'cli.mjs'), '// test CLI');
+    syncHomebrewFormula(rootDir);
     const calls: Array<{ args: readonly string[]; input: string | undefined; tokenPresent: boolean }> = [];
     const result = syncHomebrewTap({
-      rootDir: ROOT_DIR,
+      rootDir,
       tag,
       isPrerelease: false,
       isLatest: true,
@@ -182,7 +187,7 @@ void describe('homebrew tap sync', () => {
     assert.throws(
       () =>
         syncHomebrewTap({
-          rootDir: ROOT_DIR,
+          rootDir,
           tag,
           isPrerelease: false,
           isLatest: true,
@@ -200,7 +205,7 @@ void describe('homebrew tap sync', () => {
     assert.throws(
       () =>
         syncHomebrewTap({
-          rootDir: ROOT_DIR,
+          rootDir,
           tag,
           isPrerelease: false,
           isLatest: true,

@@ -1,18 +1,19 @@
 import { APP_NAME, APP_VERSION } from '../core/constants.ts';
-import { sanitizeDiagnosticText } from '../core/guards.ts';
 import { resolveSwitchHome } from '../core/paths.ts';
 import { createPlatformKeyring } from '../keyring/index.ts';
 import { runDoctor } from '../service/doctor.ts';
+import { resolveSavedAccount, resolveSwitchTarget } from '../service/guards.ts';
+import { doesQuotaMatchStatus } from '../service/quota-sync.ts';
 import { createAccountSwitcherService } from '../service/switcher.ts';
 import type {
   AccountSwitcherService,
   CliLocale,
   CliRuntimeDeps,
-  CurrentStatus,
   RefreshQuotaResult,
   SwitchGuardPrompt,
 } from '../types.ts';
 import { parseCliArgs } from './args.ts';
+import { formatDiagnostic } from './diagnostics.ts';
 import {
   formatAccountList,
   formatCurrentStatus,
@@ -42,21 +43,6 @@ function shouldUseColor(noColorFlag: boolean, isTTY: boolean, env: NodeJS.Proces
   if (noColorFlag) return false;
   if (env.NO_COLOR !== undefined && env.NO_COLOR.length > 0) return false;
   return isTTY;
-}
-
-function doesQuotaMatchStatus(status: CurrentStatus, refreshed: RefreshQuotaResult): boolean {
-  if (!status.signedIn) return false;
-  if (refreshed.account !== null) {
-    return status.matchedAccount?.id === refreshed.account.id;
-  }
-  if (status.matchedAccount !== null) return false;
-  if (refreshed.tokenFingerprint !== undefined && status.credential?.tokenFingerprint !== refreshed.tokenFingerprint) {
-    return false;
-  }
-  if (refreshed.email !== null) {
-    return status.credential?.email === refreshed.email;
-  }
-  return status.credential?.email === null;
 }
 
 async function fetchLiveQuotaWithSpinner(
@@ -97,9 +83,10 @@ export async function runCli(argv: readonly string[], deps: CliRuntimeDeps = {})
     deps.isTTY ?? (Boolean((stdout as NodeJS.WriteStream).isTTY) && Boolean((stdin as NodeJS.ReadStream).isTTY));
 
   let color = false;
+  let locale: CliLocale = 'en';
   try {
     const parsed = parseCliArgs(argv);
-    const locale = resolveCliLocale(parsed.lang);
+    locale = resolveCliLocale(parsed.lang);
     const c = getCliMessages(locale);
     color = shouldUseColor(parsed.noColor, isTTY, env);
     const reducedMotion = isReducedMotion(env, color);
@@ -266,16 +253,20 @@ export async function runCli(argv: readonly string[], deps: CliRuntimeDeps = {})
     }
 
     if (parsed.command === 'use') {
-      const target = parsed.positionals[0];
+      let target = parsed.positionals[0];
       if (target === undefined) {
         throw new Error(c.errMissingTargetUse);
       }
 
+      let expectedActiveFingerprint: string | undefined;
       let autoSaveUnsaved = false;
       let discardUnsaved = parsed.discardUnsaved;
       if (isTTY && !parsed.json && !discardUnsaved) {
-        const status = await service.getCurrentStatus();
+        const list = await service.listAccounts();
+        const { status } = list;
         if (status.signedIn && status.unsaved && status.credential !== null) {
+          target = resolveSwitchTarget(list, status.matchedAccount, target).id;
+          expectedActiveFingerprint = status.credential.payloadFingerprint;
           const email = status.credential.email ?? c.currentSessionFallback;
           const saveFirst = await askYesNo({ input: stdin, output: stdout }, c.promptSaveUnsavedSwitch(email), true);
           if (saveFirst) {
@@ -297,6 +288,7 @@ export async function runCli(argv: readonly string[], deps: CliRuntimeDeps = {})
           force: parsed.force,
           discardUnsaved,
           autoSaveUnsaved,
+          expectedActiveFingerprint,
           restartApp: parsed.restartApp,
           confirmProceed:
             confirmProceed !== undefined
@@ -321,9 +313,10 @@ export async function runCli(argv: readonly string[], deps: CliRuntimeDeps = {})
               locale,
             });
           } catch (quotaErr: unknown) {
-            quotaError = sanitizeDiagnosticText(
-              quotaErr instanceof Error ? quotaErr.message : String(quotaErr),
-              'Failed to refresh quota.',
+            quotaError = formatDiagnostic(
+              quotaErr,
+              locale === 'zh' ? '额度刷新失败。' : 'Failed to refresh quota.',
+              locale,
             );
           }
         }
@@ -374,7 +367,7 @@ export async function runCli(argv: readonly string[], deps: CliRuntimeDeps = {})
     }
 
     if (parsed.command === 'remove') {
-      const target = parsed.positionals[0];
+      let target = parsed.positionals[0];
       if (target === undefined) {
         throw new Error(c.errUsageRemove);
       }
@@ -383,10 +376,9 @@ export async function runCli(argv: readonly string[], deps: CliRuntimeDeps = {})
       }
       if (isTTY && !parsed.json && !parsed.force) {
         const list = await service.listAccounts();
-        const found = list.accounts.find(
-          (a) => a.alias.toLowerCase() === target.toLowerCase() || a.email?.toLowerCase() === target.toLowerCase(),
-        );
-        const label = found !== undefined ? formatIdentity(found.alias, found.email) : target;
+        const found = resolveSavedAccount(list.accounts, target);
+        const label = formatIdentity(found.alias, found.email);
+        target = found.id;
         const confirmed = await askYesNo({ input: stdin, output: stdout }, c.promptConfirmRemove(label), false);
         if (!confirmed) {
           stdout.write(`${muted(GLYPH.dot, color)} ${c.removalCancelled}\n`);
@@ -428,7 +420,7 @@ export async function runCli(argv: readonly string[], deps: CliRuntimeDeps = {})
     }
     return report.ok ? 0 : 1;
   } catch (err: unknown) {
-    const detail = sanitizeDiagnosticText(err instanceof Error ? err.message : String(err), 'Command failed.');
+    const detail = formatDiagnostic(err, locale === 'zh' ? '命令执行失败。' : 'Command failed.', locale);
     stderr.write(`${danger(GLYPH.fail, color)} ${detail}\n`);
     return 1;
   }

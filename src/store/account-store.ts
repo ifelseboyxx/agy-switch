@@ -168,13 +168,14 @@ export function findAccountByQuery(accounts: readonly AccountRecord[], query: st
   const needle = query.trim().toLowerCase();
   if (needle.length === 0) return null;
 
+  if (needle.startsWith('email:') || needle.startsWith('fp:')) {
+    return accounts.find((acc) => acc.id === needle) ?? null;
+  }
+
   const byAlias = accounts.find((acc) => acc.alias.toLowerCase() === needle);
   if (byAlias !== undefined) return byAlias;
 
-  const byEmail = accounts.find((acc) => acc.email !== null && acc.email.toLowerCase() === needle);
-  if (byEmail !== undefined) return byEmail;
-
-  return accounts.find((acc) => acc.id.toLowerCase() === needle) ?? null;
+  return accounts.find((acc) => acc.email?.toLowerCase() === needle) ?? null;
 }
 
 export function findAccountByCredential(

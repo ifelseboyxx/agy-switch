@@ -23,16 +23,30 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+export function isValidAlias(alias: string): boolean {
+  return ALIAS_PATTERN.test(alias);
+}
+
+export class AliasValidationError extends Error {
+  readonly reason: 'empty' | 'length' | 'characters';
+
+  constructor(reason: AliasValidationError['reason'], message: string) {
+    super(message);
+    this.reason = reason;
+  }
+}
+
 export function normalizeAlias(raw: string): string {
   const trimmed = raw.trim();
   if (trimmed.length === 0) {
-    throw new Error('Account alias cannot be empty.');
+    throw new AliasValidationError('empty', 'Account alias cannot be empty.');
   }
   if (trimmed.length > MAX_ALIAS_LENGTH) {
-    throw new Error(`Account alias exceeds maximum length of ${MAX_ALIAS_LENGTH} characters.`);
+    throw new AliasValidationError('length', `Account alias exceeds maximum length of ${MAX_ALIAS_LENGTH} characters.`);
   }
-  if (!ALIAS_PATTERN.test(trimmed)) {
-    throw new Error(
+  if (!isValidAlias(trimmed)) {
+    throw new AliasValidationError(
+      'characters',
       'Account alias must start with a letter or digit and contain only letters, digits, ".", "_", "@", "+", or "-".',
     );
   }

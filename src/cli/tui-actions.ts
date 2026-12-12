@@ -1,4 +1,4 @@
-import { sanitizeDiagnosticText } from '../core/guards.ts';
+import { doesQuotaMatchStatus } from '../service/quota-sync.ts';
 import type {
   AccountQuotaSnapshot,
   AccountRecord,
@@ -7,10 +7,12 @@ import type {
   ListAccountsResult,
   PreparedAddSession,
   RunningProcessInfo,
+  SwitchAccountOptions,
 } from '../types.ts';
-import { getTuiMessages } from './i18n.ts';
+import { formatDiagnostic } from './diagnostics.ts';
+import { formatAppRestartReason, getTuiMessages } from './i18n.ts';
 import { createGuidedAddController } from './tui-add-actions.ts';
-import type { TuiMode, TuiToast } from './tui-view.ts';
+import type { TuiMode, TuiToast, UnsavedDecision } from './tui-view.ts';
 import { GLYPH, formatIdentity } from './ui-tokens.ts';
 
 export interface TuiSessionContext {
@@ -22,7 +24,6 @@ export interface TuiSessionContext {
   setMode(mode: TuiMode): void;
   setBusy(busy: boolean): void;
   isClosed(): boolean;
-  setUndoAlias(alias: string | null): void;
   setExitSummary(summary: string): void;
   getPreparedAdd(): PreparedAddSession | null;
   setPreparedAdd(prepared: PreparedAddSession | null): void;
@@ -41,19 +42,14 @@ export interface TuiSessionContext {
 export interface TuiActions {
   executeSwitch(
     target: AccountRecord,
-    opts: {
-      readonly force?: boolean;
-      readonly autoSaveUnsaved?: boolean;
-      readonly discardUnsaved?: boolean;
-      readonly restartApp?: boolean;
-    },
+    opts: Pick<
+      SwitchAccountOptions,
+      'force' | 'autoSaveUnsaved' | 'discardUnsaved' | 'restartApp' | 'expectedActiveFingerprint'
+    >,
   ): Promise<void>;
   startSwitchFlow(target: AccountRecord): Promise<void>;
-  confirmSwitchUnsaved(
-    target: AccountRecord,
-    opts: { readonly autoSaveUnsaved: boolean; readonly discardUnsaved: boolean },
-  ): Promise<void>;
-  openSaveInput(): void;
+  confirmSwitchUnsaved(target: AccountRecord, opts: UnsavedDecision): Promise<void>;
+  openSaveInput(): Promise<void>;
   startGuidedAdd(opts?: { readonly force?: boolean }): Promise<void>;
   cancelGuidedAdd(): Promise<void>;
   isPreparingAdd(): boolean;
@@ -74,7 +70,8 @@ export interface ProcessProbeOutcome {
 }
 
 export function createTuiActions(ctx: TuiSessionContext): TuiActions {
-  const t = getTuiMessages(ctx.locale ?? 'en');
+  const locale = ctx.locale ?? 'en';
+  const t = getTuiMessages(locale);
   let quotaAbort: AbortController | null = null;
   let quotaGen = 0;
   let probeInFlight = false;
@@ -120,8 +117,6 @@ export function createTuiActions(ctx: TuiSessionContext): TuiActions {
     return { cancelled: false, processes, probeFailed };
   };
 
-  const guidedAdd = createGuidedAddController(ctx, t, cancelQuotaRefresh, probeProcessesForAction);
-
   const refreshQuota = (): void => {
     if (quotaAbort !== null) return;
     const list = ctx.getList();
@@ -144,12 +139,17 @@ export function createTuiActions(ctx: TuiSessionContext): TuiActions {
       .refreshActiveQuota({ signal: controller.signal })
       .then(async (result) => {
         if (myGen !== quotaGen || quotaAbort !== controller || ctx.isClosed()) return;
+        await ctx.refreshState();
+        if (myGen !== quotaGen || ctx.isClosed()) return;
         quotaAbort = null;
         ctx.setQuotaRefreshing(false);
         ctx.clearSpinner();
+        if (!doesQuotaMatchStatus(ctx.getList().status, result)) {
+          ctx.setLiveSessionQuota(null);
+          ctx.setToast('warn', t.toastQuotaAccountChanged);
+          return;
+        }
         ctx.setLiveSessionQuota(result.account === null ? result.quota : null);
-        await ctx.refreshState();
-        if (myGen !== quotaGen || ctx.isClosed()) return;
         const label = result.account?.alias ?? result.email ?? t.activeAccountFallback;
         ctx.setToast('ok', t.toastUpdatedQuota(label));
       })
@@ -159,10 +159,28 @@ export function createTuiActions(ctx: TuiSessionContext): TuiActions {
         ctx.setQuotaRefreshing(false);
         ctx.clearSpinner();
         if (controller.signal.aborted) return;
-        const msg = sanitizeDiagnosticText(err instanceof Error ? err.message : String(err), 'Quota refresh failed.');
+        const msg = formatDiagnostic(err, locale === 'zh' ? '额度刷新失败。' : 'Quota refresh failed.', locale);
         ctx.setToast('warn', msg);
       });
   };
+
+  const reportActionFailure = async (err: unknown, fallback: string): Promise<void> => {
+    const needsRefresh = ctx.getMode().kind === 'working';
+    ctx.setMode({ kind: 'idle' });
+    ctx.clearSpinner();
+    const message = formatDiagnostic(err, locale === 'zh' ? '操作失败。' : fallback, locale);
+    try {
+      if (ctx.getPreparedAdd() !== null) await guidedAdd.cancelGuidedAdd();
+      else if (needsRefresh) await ctx.refreshState();
+    } catch (refreshErr: unknown) {
+      const detail = formatDiagnostic(refreshErr, locale === 'zh' ? '刷新失败。' : 'Refresh failed.', locale);
+      ctx.setToast('err', `${message} ${detail}`);
+      return;
+    }
+    ctx.setToast('err', message);
+  };
+
+  const guidedAdd = createGuidedAddController(ctx, t, cancelQuotaRefresh, probeProcessesForAction, reportActionFailure);
 
   const executeSwitch: TuiActions['executeSwitch'] = async (target, opts) => {
     cancelQuotaRefresh(false);
@@ -174,7 +192,7 @@ export function createTuiActions(ctx: TuiSessionContext): TuiActions {
     ctx.draw();
 
     try {
-      const result = await ctx.service.switchAccount(target.alias, {
+      const result = await ctx.service.switchAccount(target.id, {
         ...opts,
         onPhase: (phase, detail) => {
           ctx.setMode({ kind: 'working', label: t.switchPhase(phase, detail) });
@@ -193,7 +211,6 @@ export function createTuiActions(ctx: TuiSessionContext): TuiActions {
         return;
       }
 
-      ctx.setUndoAlias(result.previousAccount?.alias ?? null);
       const parts: string[] = [
         t.toastSwitched(
           result.previousAccount?.alias ?? t.noneAccount,
@@ -209,23 +226,26 @@ export function createTuiActions(ctx: TuiSessionContext): TuiActions {
         parts.push(t.toastRestartedApp);
       }
       const summaryLine = parts.join(` ${GLYPH.dot} `);
-      ctx.setExitSummary(summaryLine);
-      ctx.setToast('ok', summaryLine);
+      if (result.appRestartReason !== undefined) {
+        const reason = t.toastAppRestartReason(
+          formatAppRestartReason(result.appRestartReason, result.runningProcesses, ctx.locale ?? 'en'),
+        );
+        ctx.setExitSummary(`${summaryLine} ${GLYPH.dot} ${reason}`);
+        ctx.setToast('warn', reason);
+      } else {
+        ctx.setExitSummary(summaryLine);
+        ctx.setToast('ok', summaryLine);
+      }
       ctx.triggerSettleHighlight(result.target.id);
     } catch (err: unknown) {
-      ctx.setMode({ kind: 'idle' });
-      ctx.clearSpinner();
-      ctx.setToast('err', sanitizeDiagnosticText(err instanceof Error ? err.message : String(err), 'Switch failed.'));
+      await reportActionFailure(err, 'Switch failed.');
     } finally {
       ctx.setBusy(false);
       ctx.draw();
     }
   };
 
-  const proceedSwitchAfterUnsavedCheck = async (
-    target: AccountRecord,
-    opts: { readonly autoSaveUnsaved: boolean; readonly discardUnsaved: boolean },
-  ): Promise<void> => {
+  const proceedSwitchAfterUnsavedCheck = async (target: AccountRecord, opts: UnsavedDecision): Promise<void> => {
     const probe = await probeProcessesForAction();
     if (probe.cancelled) {
       if (!ctx.isClosed() && ctx.getMode().kind !== 'idle') {
@@ -239,8 +259,7 @@ export function createTuiActions(ctx: TuiSessionContext): TuiActions {
         kind: 'confirm-switch-running',
         target,
         processes: probe.processes,
-        autoSaveUnsaved: opts.autoSaveUnsaved,
-        discardUnsaved: opts.discardUnsaved,
+        ...opts,
         probeFailed: probe.probeFailed,
       });
       ctx.draw();
@@ -254,30 +273,49 @@ export function createTuiActions(ctx: TuiSessionContext): TuiActions {
     const list = ctx.getList();
     if (list.status.matchedAccount?.id === target.id) {
       if (list.status.tokenDrifted) {
-        await executeSwitch(target, { force: true });
+        await executeSwitch(target, {
+          force: true,
+          expectedActiveFingerprint: list.status.credential?.payloadFingerprint ?? null,
+        });
       } else {
         ctx.setToast('info', t.toastAlreadyActive(target.alias));
       }
       return;
     }
 
-    if (list.status.signedIn && list.status.unsaved) {
+    if (list.status.signedIn && list.status.unsaved && list.status.credential !== null) {
       ctx.setMode({
         kind: 'confirm-switch-unsaved',
         target,
-        activeEmail: list.status.credential?.email ?? null,
+        expectedActiveFingerprint: list.status.credential.payloadFingerprint,
+        activeEmail: list.status.credential.email,
         suggestedAlias: ctx.suggestedSaveAlias() ?? 'account',
       });
       ctx.draw();
       return;
     }
 
-    await proceedSwitchAfterUnsavedCheck(target, { autoSaveUnsaved: false, discardUnsaved: false });
+    await proceedSwitchAfterUnsavedCheck(target, {
+      autoSaveUnsaved: false,
+      discardUnsaved: false,
+      expectedActiveFingerprint: list.status.credential?.payloadFingerprint ?? null,
+    });
   };
 
-  const openSaveInput = (): void => {
+  const openSaveInput = async (): Promise<void> => {
+    if (quotaAbort !== null) cancelQuotaRefresh(false);
+    ctx.setBusy(true);
+    try {
+      await ctx.refreshState();
+    } catch (err: unknown) {
+      await reportActionFailure(err, 'Refresh failed.');
+      return;
+    } finally {
+      ctx.setBusy(false);
+    }
+    if (ctx.isClosed()) return;
     const list = ctx.getList();
-    if (!list.status.signedIn) {
+    if (!list.status.signedIn || list.status.credential === null) {
       ctx.setToast('warn', t.toastNoActiveSessionSave);
       return;
     }
@@ -285,7 +323,8 @@ export function createTuiActions(ctx: TuiSessionContext): TuiActions {
     ctx.setMode({
       kind: 'input',
       purpose: 'save',
-      title: t.saveTitle(list.status.credential?.email ?? t.activeSessionFallback),
+      expectedPayloadFingerprint: list.status.credential.payloadFingerprint,
+      title: t.saveTitle(list.status.credential.email ?? t.activeSessionFallback),
       prompt: t.promptAlias,
       placeholder,
       value: '',
@@ -305,7 +344,10 @@ export function createTuiActions(ctx: TuiSessionContext): TuiActions {
 
     try {
       if (curMode.purpose === 'save') {
-        const saved = await ctx.service.saveCurrentAccount({ alias: chosen.length > 0 ? chosen : undefined });
+        const saved = await ctx.service.saveCurrentAccount({
+          alias: chosen.length > 0 ? chosen : undefined,
+          expectedPayloadFingerprint: curMode.expectedPayloadFingerprint,
+        });
         ctx.setMode({ kind: 'idle' });
         ctx.clearSpinner();
         await ctx.refreshState(saved.account.id);
@@ -313,14 +355,14 @@ export function createTuiActions(ctx: TuiSessionContext): TuiActions {
         ctx.setExitSummary(msg);
         ctx.setToast('ok', msg);
         ctx.triggerSettleHighlight(saved.account.id);
-      } else if (curMode.purpose === 'rename' && curMode.targetAlias !== undefined) {
+      } else if (curMode.purpose === 'rename') {
         if (rawValue.length === 0) {
           ctx.setMode({ kind: 'idle' });
           ctx.clearSpinner();
           ctx.setToast('info', t.toastRenameCancelled);
           return;
         }
-        const renamed = await ctx.service.renameAccount(curMode.targetAlias, rawValue);
+        const renamed = await ctx.service.renameAccount(curMode.targetId, rawValue);
         ctx.setMode({ kind: 'idle' });
         ctx.clearSpinner();
         await ctx.refreshState(renamed.account.id);
@@ -332,21 +374,21 @@ export function createTuiActions(ctx: TuiSessionContext): TuiActions {
           ctx.clearSpinner();
           return;
         }
-        const saved = await ctx.service.completeAddAccount(prepared, { alias: chosen.length > 0 ? chosen : undefined });
+        const saved = await ctx.service.completeAddAccount(prepared, {
+          alias: chosen.length > 0 ? chosen : undefined,
+          expectedPayloadFingerprint: curMode.expectedPayloadFingerprint,
+        });
         ctx.setPreparedAdd(null);
         ctx.setMode({ kind: 'idle' });
         ctx.clearSpinner();
         await ctx.refreshState(saved.account.id);
-        ctx.setUndoAlias(prepared.previousAccount?.alias ?? null);
         const msg = t.toastAdded(formatIdentity(saved.account.alias, saved.account.email));
         ctx.setExitSummary(msg);
         ctx.setToast('ok', msg);
         ctx.triggerSettleHighlight(saved.account.id);
       }
     } catch (err: unknown) {
-      ctx.setMode({ kind: 'idle' });
-      ctx.clearSpinner();
-      ctx.setToast('err', sanitizeDiagnosticText(err instanceof Error ? err.message : String(err), 'Save failed.'));
+      await reportActionFailure(err, 'Save failed.');
     } finally {
       ctx.setBusy(false);
       ctx.draw();
@@ -359,7 +401,7 @@ export function createTuiActions(ctx: TuiSessionContext): TuiActions {
     ctx.ensureSpinner();
     ctx.draw();
     try {
-      const removed = await ctx.service.removeAccount(target.alias);
+      const removed = await ctx.service.removeAccount(target.id);
       ctx.setMode({ kind: 'idle' });
       ctx.clearSpinner();
       await ctx.refreshState();
@@ -368,9 +410,7 @@ export function createTuiActions(ctx: TuiSessionContext): TuiActions {
         : t.toastRemoved(removed.removed.alias);
       ctx.setToast('ok', note);
     } catch (err: unknown) {
-      ctx.setMode({ kind: 'idle' });
-      ctx.clearSpinner();
-      ctx.setToast('err', sanitizeDiagnosticText(err instanceof Error ? err.message : String(err), 'Remove failed.'));
+      await reportActionFailure(err, 'Remove failed.');
     } finally {
       ctx.setBusy(false);
       ctx.draw();

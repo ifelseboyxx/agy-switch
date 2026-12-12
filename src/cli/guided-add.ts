@@ -6,6 +6,7 @@ import type {
   PreparedAddSession,
   SwitchGuardPrompt,
 } from '../types.ts';
+import { formatDiagnostic } from './diagnostics.ts';
 import { formatSaveResult } from './format.ts';
 import { getCliMessages, type CliMessages } from './i18n-cli.ts';
 import { MOTION_TIMING, createInlineSpinner } from './motion.ts';
@@ -19,7 +20,7 @@ function waitForNewSignIn(
   stdout: NodeJS.WritableStream,
   options: { readonly color: boolean; readonly reducedMotion: boolean; readonly messages: CliMessages },
 ): Promise<DecodedCredentialSummary | null> {
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     const spinner = createInlineSpinner(stdout, {
       color: options.color,
       reducedMotion: options.reducedMotion,
@@ -32,7 +33,7 @@ function waitForNewSignIn(
     let inFlight = false;
     let lastSameWarning = false;
 
-    const done = (cred: DecodedCredentialSummary | null): void => {
+    const done = (cred: DecodedCredentialSummary | null, error?: Error): void => {
       if (finished) return;
       finished = true;
       clearInterval(pollTimer);
@@ -45,7 +46,8 @@ function waitForNewSignIn(
         stdin.pause();
       }
       spinner.stop();
-      resolve(cred);
+      if (error !== undefined) reject(error);
+      else resolve(cred);
     };
 
     const onSigint = (): void => {
@@ -84,9 +86,7 @@ function waitForNewSignIn(
           }
           done(cred);
         })
-        .catch(() => {
-          inFlight = false;
-        });
+        .catch((err: unknown) => done(null, err instanceof Error ? err : new Error(String(err))));
     }, MOTION_TIMING.addPollMs);
   });
 }
@@ -133,11 +133,26 @@ export async function runCliGuidedAdd(
   } finally {
     process.removeListener('SIGINT', onPrepareSigint);
   }
-  if (prepareCancelled) {
-    const restored = await service.rollbackAddAccount(prepared).catch(() => false);
-    stdout.write(`\n${muted(GLYPH.dot, options.color)} ${restored ? c.addCancelledRestored : c.addCancelled}\n`);
+
+  const cancel = async (): Promise<number> => {
+    let message = c.addCancelled;
+    try {
+      const restored = await service.rollbackAddAccount(prepared);
+      const { credential, unsaved } = await service.getCurrentStatus();
+      const previous =
+        credential !== null && credential.payloadFingerprint === prepared.previousSummary?.payloadFingerprint;
+      if (restored && previous) message = c.addCancelledRestored;
+      else if (credential !== null && !previous && unsaved) message = c.addCancelledUnsaved;
+      else if (restored) message = c.addRestoreUnconfirmed;
+    } catch (err: unknown) {
+      const detail = formatDiagnostic(err, '', locale);
+      throw new Error(`${c.addRestoreUnconfirmed} ${detail}`.trim(), { cause: err });
+    }
+    stdout.write(`${prepareCancelled ? '\n' : ''}${muted(GLYPH.dot, options.color)} ${message}\n`);
     return 1;
-  }
+  };
+
+  if (prepareCancelled) return cancel();
 
   if (prepared.autoSavedAccount !== undefined && prepared.autoSavedAccount !== null) {
     stdout.write(`${success(GLYPH.ok, options.color)} ${c.addAutoSaved(prepared.autoSavedAccount.alias)}\n`);
@@ -157,33 +172,34 @@ export async function runCliGuidedAdd(
     color: options.color,
     reducedMotion: options.reducedMotion,
     messages: c,
+  }).catch(async (err: unknown) => {
+    await cancel();
+    throw err;
   });
 
-  if (detected === null) {
-    const restored = await service.rollbackAddAccount(prepared);
-    stdout.write(`${muted(GLYPH.dot, options.color)} ${restored ? c.addCancelledRestored : c.addCancelled}\n`);
-    return 1;
-  }
+  if (detected === null) return cancel();
 
   stdout.write(`${success(GLYPH.ok, options.color)} ${c.addDetected(detected.email ?? c.unknownEmail)}\n`);
 
   let chosenAlias = options.alias;
   if (chosenAlias === undefined) {
     const list = await service.listAccounts();
-    const suggested = chooseDefaultAlias(detected, list.accounts);
+    const suggested =
+      list.status.credential?.payloadFingerprint === detected.payloadFingerprint && list.status.matchedAccount !== null
+        ? list.status.matchedAccount.alias
+        : chooseDefaultAlias(detected, list.accounts);
     const aliasReply = await askLine({ input: stdin, output: stdout }, c.addAliasPrompt(suggested), {
       cancelOnEsc: true,
     });
-    if (aliasReply === null) {
-      const restored = await service.rollbackAddAccount(prepared);
-      stdout.write(`${restored ? c.addCancelledRestored : c.addCancelled}\n`);
-      return 1;
-    }
+    if (aliasReply === null) return cancel();
     const trimmed = aliasReply.trim();
     chosenAlias = trimmed.length > 0 ? trimmed : suggested;
   }
 
-  const saved = await service.completeAddAccount(prepared, { alias: chosenAlias });
+  const saved = await service.completeAddAccount(prepared, {
+    alias: chosenAlias,
+    expectedPayloadFingerprint: detected.payloadFingerprint,
+  });
   if (options.json) {
     stdout.write(`${JSON.stringify(saved, null, 2)}\n`);
   } else {

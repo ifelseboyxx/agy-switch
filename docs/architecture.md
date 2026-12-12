@@ -36,3 +36,11 @@ Antigravity App 2.0+, Antigravity CLI (`agy`), and modern IDE extensions share o
 - Vault items live in the same OS keyring under `service = "agy-switch-vault"` keyed by stable `AccountRecord.id` (`email:<normalized>` or `fp:<sha256-16>`).
 - Payloads larger than `3400` bytes are transparently base64-chunked across two-generation keys `<id>#g.<gen>.0..N` (with legacy `<id>#chunk.0..N` read compatibility) and a SHA-256 verified manifest at `<id>`.
 - Local disk (`~/.gemini/agy-switch/accounts.json`) stores only sanitized metadata (aliases, offline-decoded emails, SHA-256 fingerprints, optional non-sensitive `lastQuota` ratios/reset timestamps, and `activeQuotaFloorAt` attribution boundary) under exclusive `.lock` coordination and atomic `0600` rename, guarded by a regex assertion preventing accidental secret serialization.
+
+## Session changes
+
+The CLI and TUI resolve confirmed accounts to stable IDs. Guided sign-in and unsaved-session prompts carry the fingerprint of the credential shown to the user. A changed fingerprint invalidates that decision.
+
+The service checks the stored identity and both fingerprints before activating a backup or replacing it with a refreshed session. It reads back a new backup before updating the index. Before replacing or clearing a saved login, it compares the outgoing credential with its backup. It then rereads the active slot. The file lock coordinates switchers using the same home. Official clients write independently, so the final read and the OS write are separate operations. A switch verifies the new credential by reading it back and attempts to restore the old slot on failure. Rollback checks for a different login before restoring the old slot.
+
+A chunked write stages the inactive generation before publishing its manifest. If publishing reports an error, the writer discards the staged generation only when a read confirms that the previous manifest is still in place. Removal checks both generations and the legacy keys, including sparse chunks left after a failed cleanup. Windows batches obsolete chunk deletion into one PowerShell invocation.

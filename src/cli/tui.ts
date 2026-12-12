@@ -7,11 +7,12 @@ import type {
   PreparedAddSession,
   RunningProcessInfo,
 } from '../types.ts';
+import { formatDiagnostic } from './diagnostics.ts';
 import { getTuiMessages } from './i18n.ts';
 import { detectTerminalLogoMode } from './logo.ts';
 import { MOTION_TIMING, createTerminalSurface, isReducedMotion } from './motion.ts';
 import { createTuiActions } from './tui-actions.ts';
-import { getTuiLogoPlacement, renderTuiFrame } from './tui-view.ts';
+import { getTuiLogoPlacement, layoutTuiFrame } from './tui-view.ts';
 import type { TuiMode, TuiToast, TuiViewState, TuiViewport } from './tui-view.ts';
 import { GLYPH, success } from './ui-tokens.ts';
 
@@ -41,7 +42,6 @@ export async function runInteractiveTui(service: AccountSwitcherService, io: Tui
   let toast: TuiToast | null = null;
   let spinnerFrame = 0;
   let settledAccountId: string | null = null;
-  let undoAlias: string | null = null;
   let exitSummary: string | null = null;
   let activePreparedAdd: PreparedAddSession | null = null;
   let quotaRefreshing = false;
@@ -89,6 +89,12 @@ export async function runInteractiveTui(service: AccountSwitcherService, io: Tui
     }
   };
 
+  const getUndoAccount = () =>
+    list.accounts.find(
+      (account) => account.id === list.previousAccountId && account.id !== list.status.matchedAccount?.id,
+    );
+
+  let interactive = false;
   const draw = (): void => {
     if (closed) return;
     const state: TuiViewState = {
@@ -100,7 +106,7 @@ export async function runInteractiveTui(service: AccountSwitcherService, io: Tui
       spinnerFrame,
       reducedMotion,
       settledAccountId,
-      undoAlias,
+      undoAlias: getUndoAccount()?.alias ?? null,
       suggestedSaveAlias: suggestedSaveAlias(),
       quotaRefreshing,
       canRefreshQuota: officialCliAvailable && list.status.signedIn,
@@ -109,7 +115,9 @@ export async function runInteractiveTui(service: AccountSwitcherService, io: Tui
     const columns = typeof io.stdout.columns === 'number' && io.stdout.columns > 0 ? io.stdout.columns : 80;
     const rows = typeof io.stdout.rows === 'number' && io.stdout.rows > 0 ? io.stdout.rows : 24;
     const viewport: TuiViewport = { columns, rows, color: io.color, logoMode, locale };
-    surface.paint(renderTuiFrame(state, viewport), getTuiLogoPlacement(viewport));
+    const frame = layoutTuiFrame(state, viewport);
+    interactive = frame.interactive;
+    surface.paint(frame.lines, interactive ? getTuiLogoPlacement(viewport) : null);
   };
 
   const syncSpinner = (): void => {
@@ -125,6 +133,10 @@ export async function runInteractiveTui(service: AccountSwitcherService, io: Tui
   };
 
   const setModeState = (next: TuiMode): void => {
+    if (next.kind !== 'idle') {
+      clearToastTimer();
+      toast = null;
+    }
     mode = next;
     syncSpinner();
   };
@@ -170,6 +182,9 @@ export async function runInteractiveTui(service: AccountSwitcherService, io: Tui
     const nextList = await service.listAccounts();
     const nextProcs = await service.detectRunningProcesses().catch(() => []);
     if (closed || myGen !== refreshGen) return;
+    if (list.status.credential?.payloadFingerprint !== nextList.status.credential?.payloadFingerprint) {
+      liveSessionQuota = null;
+    }
     list = nextList;
     runningProcesses = nextProcs;
     if (focusAccountId !== undefined) {
@@ -178,9 +193,6 @@ export async function runInteractiveTui(service: AccountSwitcherService, io: Tui
     }
     if (cursor >= list.accounts.length) {
       cursor = Math.max(0, list.accounts.length - 1);
-    }
-    if (undoAlias !== null && !list.accounts.some((a) => a.alias === undoAlias)) {
-      undoAlias = null;
     }
   };
 
@@ -197,9 +209,6 @@ export async function runInteractiveTui(service: AccountSwitcherService, io: Tui
       busy = next;
     },
     isClosed: () => closed,
-    setUndoAlias: (alias) => {
-      undoAlias = alias;
-    },
     setExitSummary: (summary) => {
       exitSummary = summary;
     },
@@ -294,11 +303,19 @@ export async function runInteractiveTui(service: AccountSwitcherService, io: Tui
           draw();
           return true;
         }
-        const target = mode.target;
+        const { target, expectedActiveFingerprint } = mode;
         if (key === '\r' || key === '\n' || key === 's' || key === 'S') {
-          await actions.confirmSwitchUnsaved(target, { autoSaveUnsaved: true, discardUnsaved: false });
+          await actions.confirmSwitchUnsaved(target, {
+            autoSaveUnsaved: true,
+            discardUnsaved: false,
+            expectedActiveFingerprint,
+          });
         } else if (key === 'd' || key === 'D') {
-          await actions.confirmSwitchUnsaved(target, { autoSaveUnsaved: false, discardUnsaved: true });
+          await actions.confirmSwitchUnsaved(target, {
+            autoSaveUnsaved: false,
+            discardUnsaved: true,
+            expectedActiveFingerprint,
+          });
         }
         return true;
       }
@@ -308,12 +325,17 @@ export async function runInteractiveTui(service: AccountSwitcherService, io: Tui
           draw();
           return true;
         }
-        const { target, processes, autoSaveUnsaved, discardUnsaved } = mode;
+        const { target, processes, autoSaveUnsaved, discardUnsaved, expectedActiveFingerprint } = mode;
         const hasApp = processes.some((p) => p.kind === 'antigravity-app');
-        if (key === '\r' || key === '\n') {
-          await actions.executeSwitch(target, { force: true, autoSaveUnsaved, discardUnsaved, restartApp: hasApp });
-        } else if (key === 's' || key === 'S') {
-          await actions.executeSwitch(target, { force: true, autoSaveUnsaved, discardUnsaved, restartApp: false });
+        const enter = key === '\r' || key === '\n';
+        if (enter || key === 's' || key === 'S') {
+          await actions.executeSwitch(target, {
+            force: true,
+            autoSaveUnsaved,
+            discardUnsaved,
+            expectedActiveFingerprint,
+            restartApp: enter && hasApp,
+          });
         }
         return true;
       }
@@ -334,7 +356,7 @@ export async function runInteractiveTui(service: AccountSwitcherService, io: Tui
     const handleKey = async (key: string): Promise<void> => {
       if (key === '\u0003') {
         actions.cancelPendingAction();
-        if (activePreparedAdd !== null) await actions.cancelGuidedAdd();
+        if (activePreparedAdd !== null && !actions.isPreparingAdd()) await actions.cancelGuidedAdd();
         await actions.awaitPendingAddCleanup();
         cleanup(0);
         return;
@@ -344,7 +366,8 @@ export async function runInteractiveTui(service: AccountSwitcherService, io: Tui
         return;
       }
       if (busy) return;
-      if (await handleModalKey(key)) return;
+      if (!interactive && key !== '\u001b' && !(mode.kind === 'idle' && key.toLowerCase() === 'q')) return;
+      if (mode.kind !== 'idle' && (await handleModalKey(key))) return;
 
       if (key === '\u001b' && quotaRefreshing) {
         actions.cancelQuotaRefresh(true);
@@ -385,7 +408,7 @@ export async function runInteractiveTui(service: AccountSwitcherService, io: Tui
       }
       if (key === '\r' || key === '\n') {
         if (list.accounts.length === 0) {
-          if (list.status.signedIn) actions.openSaveInput();
+          if (list.status.signedIn) await actions.openSaveInput();
           else await actions.startGuidedAdd();
           return;
         }
@@ -394,15 +417,15 @@ export async function runInteractiveTui(service: AccountSwitcherService, io: Tui
         return;
       }
       if (key === 's' || key === 'S') {
-        actions.openSaveInput();
+        await actions.openSaveInput();
         return;
       }
       if (key === 'a' || key === 'A') {
         await actions.startGuidedAdd();
         return;
       }
-      if ((key === 'u' || key === 'U' || key === '\u007f') && undoAlias !== null) {
-        const target = list.accounts.find((a) => a.alias === undoAlias);
+      if (key === 'u' || key === 'U' || key === '\u007f') {
+        const target = getUndoAccount();
         if (target !== undefined) await actions.startSwitchFlow(target);
         return;
       }
@@ -414,15 +437,15 @@ export async function runInteractiveTui(service: AccountSwitcherService, io: Tui
         }
         const target = list.accounts[cursor];
         if (target !== undefined) {
-          mode = {
+          setModeState({
             kind: 'input',
             purpose: 'rename',
             title: t.renameTitle(target.alias),
             prompt: t.promptNewAlias,
             placeholder: target.alias,
             value: '',
-            targetAlias: target.alias,
-          };
+            targetId: target.id,
+          });
           draw();
         }
         return;
@@ -430,14 +453,16 @@ export async function runInteractiveTui(service: AccountSwitcherService, io: Tui
       if (key === 'd' || key === 'D') {
         const target = list.accounts[cursor];
         if (target !== undefined) {
-          mode = { kind: 'confirm-remove', target };
+          setModeState({ kind: 'confirm-remove', target });
           draw();
         }
       }
     };
 
     const onData = (buf: Buffer): void => {
-      void handleKey(buf.toString('utf8'));
+      void handleKey(buf.toString('utf8')).catch((err: unknown) => {
+        setToast('err', formatDiagnostic(err, locale === 'zh' ? '操作失败。' : 'Operation failed.', locale));
+      });
     };
 
     surface.enter();

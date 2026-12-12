@@ -141,6 +141,22 @@ function takeDisplayWidth(text: string, maxCols: number): string {
   return out;
 }
 
+export function wrapText(text: string, width: number): string[] {
+  const lines: string[] = [];
+  let rest = text;
+  while (rest.length > 0) {
+    let line = takeDisplayWidth(rest, width);
+    if (line.length === 0) break;
+    if (line.length < rest.length && rest[line.length] !== ' ') {
+      const space = line.lastIndexOf(' ');
+      if (space > 0 && visibleLength(line.slice(0, space)) >= width / 2) line = line.slice(0, space);
+    }
+    lines.push(line.trimEnd());
+    rest = rest.slice(line.length).trimStart();
+  }
+  return lines;
+}
+
 export function truncateEnd(text: string, maxCols: number): string {
   if (maxCols <= 0) return '';
   if (visibleLength(text) <= maxCols) return text;
