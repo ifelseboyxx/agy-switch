@@ -67,6 +67,8 @@ export interface CliMessages {
   readonly addWaitingSpinner: string;
   readonly addSameAccountSpinner: (email: string) => string;
   readonly addCancelledRestored: string;
+  readonly addCancelledUnsaved: string;
+  readonly addRestoreUnconfirmed: string;
   readonly addCancelled: string;
   readonly addDetected: (email: string) => string;
   readonly addAliasPrompt: (suggested: string) => string;
@@ -103,7 +105,7 @@ const EN_FLAG_ROWS: readonly (readonly [string, string])[] = [
 const ZH_USAGE_ROWS: readonly (readonly [string, string])[] = [
   [APP_NAME, '打开交互式 TUI 面板（非 TTY 自动回退为 list）'],
   [`${APP_NAME} -`, '一键切回上一个活跃账号'],
-  [`${APP_NAME} use <目标> [参数]`, '原子切换系统钥匙串为已保存账号'],
+  [`${APP_NAME} use <目标> [参数]`, '切换至已保存账号并回读校验'],
   [`${APP_NAME} save [别名]`, '将当前活跃会话快照存入系统钥匙串 Vault'],
   [`${APP_NAME} add [别名]`, '引导式官方登录（自动保护旧号并自动侦测）'],
   [`${APP_NAME} list [--json]`, '列出已保存账号与当前活跃状态'],
@@ -198,11 +200,13 @@ const EN_CLI: CliMessages = {
   addBackedUp: (alias) => `Backed up "${alias}" safely in OS keyring vault.`,
   addTitle: 'Guided Add',
   addSubtitle: '(100% official login · auto-detecting)',
-  addInstruction: '  Sign in with your new Google account in official "agy" CLI or Antigravity App.',
-  addWaitingSpinner: 'Waiting for official sign-in in OS keyring (Esc / Ctrl+C to cancel & restore)...',
+  addInstruction: '  Sign in with agy in another terminal or use the Antigravity App.',
+  addWaitingSpinner: 'Waiting for official sign-in in OS keyring (Esc / Ctrl+C to cancel)...',
   addSameAccountSpinner: (email) =>
     `Detected same account (${email}) — sign in with a different Google account (Esc / Ctrl+C to cancel)...`,
   addCancelledRestored: 'Cancelled. Restored previous active account.',
+  addCancelledUnsaved: `Cancelled. Kept the new login. It is not saved yet. Run "${APP_NAME} save" to save it.`,
+  addRestoreUnconfirmed: `Cancelled. Could not confirm whether the previous account was restored. Run "${APP_NAME} current" to check.`,
   addCancelled: 'Cancelled.',
   addDetected: (email) => `Detected ${email} in OS keyring.`,
   addAliasPrompt: (suggested) => `Alias [${suggested}]: `,
@@ -287,10 +291,12 @@ const ZH_CLI: CliMessages = {
   addBackedUp: (alias) => `已将 "${alias}" 安全备份在系统钥匙串 Vault 中。`,
   addTitle: '引导式添加账号',
   addSubtitle: '（100% 官方登录 · 自动侦测）',
-  addInstruction: '  请在官方 "agy" CLI 或 Antigravity App 中登录新的 Google 账号。',
-  addWaitingSpinner: '正在等待系统钥匙串出现官方登录会话（Esc / Ctrl+C 取消并恢复原账号）...',
+  addInstruction: '  请在另一个终端用 agy 登录，或在 Antigravity App 登录。',
+  addWaitingSpinner: '正在等待系统钥匙串出现官方登录会话（Esc / Ctrl+C 取消）...',
   addSameAccountSpinner: (email) => `检测到同一账号（${email}）— 请改用其他 Google 账号登录（Esc / Ctrl+C 取消）...`,
   addCancelledRestored: '已取消，已恢复原活跃账号。',
+  addCancelledUnsaved: `已取消添加。新登录的会话已保留，尚未保存。请运行 "${APP_NAME} save" 保存。`,
+  addRestoreUnconfirmed: `已取消添加。无法确认原账号是否恢复，请运行 "${APP_NAME} current" 核对。`,
   addCancelled: '已取消。',
   addDetected: (email) => `已在系统钥匙串中检测到 ${email}。`,
   addAliasPrompt: (suggested) => `别名 [${suggested}]: `,

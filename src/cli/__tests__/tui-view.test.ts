@@ -158,6 +158,7 @@ void describe('TUI view progressive disclosure & responsive rendering', () => {
     const state = makeBaseState({
       mode: {
         kind: 'confirm-switch-running',
+        expectedActiveFingerprint: null,
         target: makeAccount('personal', 'alice.dev@gmail.com', null),
         processes: [{ pid: 99, kind: 'antigravity-app', command: 'Antigravity' }],
         autoSaveUnsaved: false,
@@ -273,6 +274,7 @@ void describe('TUI view progressive disclosure & responsive rendering', () => {
       makeBaseState({
         mode: {
           kind: 'confirm-switch-running',
+          expectedActiveFingerprint: null,
           target: personal,
           processes: [{ pid: 99, kind: 'antigravity-app', command: 'Antigravity' }],
           autoSaveUnsaved: false,

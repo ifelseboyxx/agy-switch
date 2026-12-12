@@ -1,6 +1,6 @@
 {
   "name": "agy-switch",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Zero-network, OS-keyring-backed multi-account switcher for Google Antigravity CLI, App 2.0+, and IDE extensions.",
   "keywords": [
     "account-switcher",
@@ -31,7 +31,9 @@
     "dist",
     "LICENSE",
     "README.md",
-    "README.zh-CN.md"
+    "README.zh-CN.md",
+    "CONTRIBUTING.md",
+    "SECURITY.md"
   ],
   "type": "module",
   "exports": {

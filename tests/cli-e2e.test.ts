@@ -40,6 +40,43 @@ function captureStream(): { stream: PassThrough; read: () => string } {
 }
 
 void describe('CLI integration (in-process + built artifact)', () => {
+  void it('confirms and removes the same account when one alias matches another email', async () => {
+    const switchHome = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-switch-remove-'));
+    try {
+      const keyring = createMemoryKeyring();
+      const service = createAccountSwitcherService({ keyring, switchHome, readPassiveQuota: () => null });
+      for (const [name, alias] of [
+        ['alice', 'work'],
+        ['bob', 'alice@example.com'],
+      ] as const) {
+        await keyring.set(
+          ANTIGRAVITY_KEYRING_SERVICE,
+          ANTIGRAVITY_KEYRING_ACCOUNT,
+          makeBlob(`${name}@example.com`, name, name),
+        );
+        await service.saveCurrentAccount({ alias });
+      }
+      const stdin = new PassThrough();
+      const out = captureStream();
+      out.stream.once('data', () => stdin.end('y\n'));
+      const code = await runCli(['remove', 'alice@example.com', '--no-color'], {
+        stdin,
+        stdout: out.stream,
+        isTTY: true,
+        keyring,
+        service,
+      });
+      assert.equal(code, 0);
+      assert.match(out.read(), /Remove "alice@example.com <bob@example.com>"/);
+      assert.deepEqual(
+        (await service.listAccounts()).accounts.map((a) => a.alias),
+        ['work'],
+      );
+    } finally {
+      fs.rmSync(switchHome, { recursive: true, force: true });
+    }
+  });
+
   void it('runs built dist/cli.mjs --version and --help cleanly', () => {
     const versionOut = execFileSync(process.execPath, [BUILT_CLI_PATH, '--version'], {
       encoding: 'utf8',

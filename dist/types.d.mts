@@ -58,6 +58,7 @@ export interface KeyringBackend {
 	get(service: string, account: string): Promise<string | null>;
 	set(service: string, account: string, secret: string): Promise<void>;
 	delete(service: string, account: string): Promise<boolean>;
+	deleteMany?(service: string, accounts: readonly string[]): Promise<void>;
 	checkHealth(): Promise<KeyringHealth>;
 }
 export interface CommandResult {
@@ -88,6 +89,7 @@ export interface CurrentStatus {
 	readonly tokenDrifted: boolean;
 }
 export interface SaveAccountOptions {
+	readonly expectedPayloadFingerprint?: string;
 	readonly alias?: string;
 	readonly now?: () => Date;
 }
@@ -98,6 +100,7 @@ export interface SaveAccountResult {
 }
 export type SwitchProgressPhase = "checking" | "saving-unsaved" | "syncing-previous" | "writing-keyring" | "verifying" | "restarting-app";
 export interface SwitchAccountOptions {
+	readonly expectedActiveFingerprint?: string | null;
 	readonly force?: boolean;
 	readonly discardUnsaved?: boolean;
 	readonly autoSaveUnsaved?: boolean;
@@ -121,6 +124,7 @@ export interface SwitchAccountResult {
 	readonly autoSavedUnsavedAccount?: AccountRecord | null;
 	readonly runningProcesses: readonly RunningProcessInfo[];
 	readonly appRestarted: boolean;
+	readonly appRestartReason?: string;
 }
 export interface RenameAccountResult {
 	readonly account: AccountRecord;
@@ -190,6 +194,7 @@ export interface SwitcherServiceDeps {
 	readonly detectProcesses?: () => Promise<readonly RunningProcessInfo[]>;
 	readonly restartDesktopApp?: (processes: readonly RunningProcessInfo[]) => Promise<{
 		restarted: boolean;
+		reason?: string;
 	}>;
 	readonly readPassiveQuota?: (minUpdatedAtMs: number | null) => AccountQuotaSnapshot | null;
 	readonly fetchOfficialUsage?: (options?: {

@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 import { parseSync } from 'oxc-parser';
 
-import { extractReleaseNotes, updateChangelogContent } from '../scripts/lib/release-changelog.mts';
+import { extractReleaseNotes, formatInstallHeader, updateChangelogContent } from '../scripts/lib/release-changelog.mts';
 import {
   findPreviousReleaseTag,
   isHighestStableTag,
@@ -73,6 +73,13 @@ void describe('release tooling', () => {
     assert.equal(output.includes('--version v0.1.0'), true);
     assert.equal(output.includes('### Highlights'), true);
     assert.equal(output.includes('agy-switch.mjs'), true);
+  });
+
+  void it('omits the stable-only Homebrew command from prerelease notes', () => {
+    assert.match(formatInstallHeader('v0.2.0'), /brew install/);
+    const prerelease = formatInstallHeader('v0.2.0-rc.1');
+    assert.doesNotMatch(prerelease, /brew install/);
+    assert.match(prerelease, /--version v0\.2\.0-rc\.1/);
   });
 
   void it('rejects TODO placeholders and pictographic emoji during strict release note extraction', () => {

@@ -124,76 +124,41 @@ export async function readVaultSecret(
   return decoded;
 }
 
-async function deleteManifestChunks(
+async function deleteChunks(
   backend: KeyringBackend,
   vaultService: string,
-  profileId: string,
-  manifest: ChunkManifest,
+  accounts: readonly string[],
   bestEffort: boolean,
 ): Promise<void> {
-  for (let i = 0; i < manifest.count; i += 1) {
-    if (!bestEffort) {
-      await backend.delete(vaultService, manifestChunkKey(profileId, manifest, i));
-      continue;
-    }
+  if (backend.deleteMany !== undefined) {
     try {
-      await backend.delete(vaultService, manifestChunkKey(profileId, manifest, i));
-    } catch {
-      // Best-effort post-commit cleanup must not fail a committed write.
+      await backend.deleteMany(vaultService, accounts);
+    } catch (err) {
+      if (!bestEffort) throw err;
+    }
+    return;
+  }
+  for (const account of accounts) {
+    try {
+      await backend.delete(vaultService, account);
+    } catch (err) {
+      if (!bestEffort) throw err;
     }
   }
 }
 
-async function sweepChunkRange(
-  backend: KeyringBackend,
-  vaultService: string,
-  keyForIndex: (index: number) => string,
-  startIndex: number,
-  bestEffort: boolean,
-): Promise<void> {
-  for (let i = startIndex; i < MAX_VAULT_CHUNKS; i += 1) {
-    if (!bestEffort) {
-      await backend.delete(vaultService, keyForIndex(i));
-      continue;
-    }
-    try {
-      await backend.delete(vaultService, keyForIndex(i));
-    } catch {
-      // Best-effort post-commit cleanup continues past individual delete failures.
+function orphanChunkKeys(profileId: string, activeGen: ChunkGeneration | null, activeCount: number): string[] {
+  const keys: string[] = [];
+  // Sparse orphans may exist beyond the manifest count or after a missing chunk.
+  for (const gen of [0, 1] as const) {
+    for (let i = activeGen === gen ? activeCount : 0; i < MAX_VAULT_CHUNKS; i += 1) {
+      keys.push(genChunkKey(profileId, gen, i));
     }
   }
-}
-
-async function sweepOrphanChunks(
-  backend: KeyringBackend,
-  vaultService: string,
-  profileId: string,
-  activeGen: ChunkGeneration | null,
-  activeCount: number,
-  bestEffort: boolean,
-): Promise<void> {
-  const gens: readonly ChunkGeneration[] = [0, 1];
-  for (const gen of gens) {
-    const startIndex = activeGen === gen ? activeCount : 0;
-    await sweepChunkRange(backend, vaultService, (i) => genChunkKey(profileId, gen, i), startIndex, bestEffort);
+  for (let i = 0; i < MAX_VAULT_CHUNKS; i += 1) {
+    keys.push(legacyChunkKey(profileId, i));
   }
-  await sweepChunkRange(backend, vaultService, (i) => legacyChunkKey(profileId, i), 0, bestEffort);
-}
-
-async function bestEffortDeleteGenPrefix(
-  backend: KeyringBackend,
-  vaultService: string,
-  profileId: string,
-  gen: ChunkGeneration,
-  count: number,
-): Promise<void> {
-  for (let i = 0; i < count; i += 1) {
-    try {
-      await backend.delete(vaultService, genChunkKey(profileId, gen, i));
-    } catch {
-      // Preserve original write failure when unwinding staged chunks.
-    }
-  }
+  return keys;
 }
 
 export async function writeVaultSecret(
@@ -208,7 +173,7 @@ export async function writeVaultSecret(
   if (Buffer.byteLength(secret, 'utf8') <= MAX_SINGLE_KEYRING_ITEM_BYTES) {
     await backend.set(vaultService, profileId, secret);
     if (prevManifest !== null || prevCorrupt) {
-      await sweepOrphanChunks(backend, vaultService, profileId, null, 0, true);
+      await deleteChunks(backend, vaultService, orphanChunkKeys(profileId, null, 0), true);
     }
     return;
   }
@@ -223,23 +188,32 @@ export async function writeVaultSecret(
   }
 
   const nextGen: ChunkGeneration = prevManifest?.version === 2 && prevManifest.gen === 0 ? 1 : 0;
-  let writtenCount = 0;
+  const staged: string[] = [];
+  let publishing = false;
   try {
     for (let i = 0; i < chunks.length; i += 1) {
       const chunk = chunks[i];
       if (chunk === undefined) continue;
-      await backend.set(vaultService, genChunkKey(profileId, nextGen, i), chunk);
-      writtenCount = i + 1;
+      const key = genChunkKey(profileId, nextGen, i);
+      staged.push(key);
+      await backend.set(vaultService, key, chunk);
     }
 
     const manifestValue = `${CHUNK_MANIFEST_V2_PREFIX}${nextGen}:${chunks.length}:${sha256Hex(secret)}`;
+    publishing = true;
     await backend.set(vaultService, profileId, manifestValue);
   } catch (err) {
-    await bestEffortDeleteGenPrefix(backend, vaultService, profileId, nextGen, writtenCount);
+    // A timeout may arrive after the manifest was committed. Only the old
+    // manifest proves the staged generation is still safe to discard.
+    if (publishing) {
+      const observed = await backend.get(vaultService, profileId).catch(() => undefined);
+      if (observed !== previous) throw err;
+    }
+    await deleteChunks(backend, vaultService, staged, true);
     throw err;
   }
 
-  await sweepOrphanChunks(backend, vaultService, profileId, nextGen, chunks.length, true);
+  await deleteChunks(backend, vaultService, orphanChunkKeys(profileId, nextGen, chunks.length), true);
 }
 
 export async function deleteVaultSecret(
@@ -247,30 +221,8 @@ export async function deleteVaultSecret(
   vaultService: string,
   profileId: string,
 ): Promise<boolean> {
-  const existing = await backend.get(vaultService, profileId);
-  if (existing === null) return false;
-
-  const { manifest, corrupt } = tryParseExistingManifest(existing);
-  if (manifest !== null) {
-    await deleteManifestChunks(backend, vaultService, profileId, manifest, false);
-    if (manifest.version === 2) {
-      const otherGen: ChunkGeneration = manifest.gen === 0 ? 1 : 0;
-      await sweepChunkRange(
-        backend,
-        vaultService,
-        (i) => genChunkKey(profileId, manifest.gen, i),
-        manifest.count,
-        false,
-      );
-      await sweepChunkRange(backend, vaultService, (i) => genChunkKey(profileId, otherGen, i), 0, false);
-      await sweepChunkRange(backend, vaultService, (i) => legacyChunkKey(profileId, i), 0, false);
-    } else {
-      await sweepChunkRange(backend, vaultService, (i) => legacyChunkKey(profileId, i), manifest.count, false);
-      await sweepChunkRange(backend, vaultService, (i) => genChunkKey(profileId, 0, i), 0, false);
-      await sweepChunkRange(backend, vaultService, (i) => genChunkKey(profileId, 1, i), 0, false);
-    }
-  } else if (corrupt) {
-    await sweepOrphanChunks(backend, vaultService, profileId, null, 0, false);
-  }
+  // A failed cleanup after shrinking to a single item can leave sparse chunks
+  // in either generation without a manifest or a first chunk to probe.
+  await deleteChunks(backend, vaultService, orphanChunkKeys(profileId, null, 0), false);
   return backend.delete(vaultService, profileId);
 }

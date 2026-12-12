@@ -350,6 +350,7 @@ void describe('AccountSwitcherService recovery, add-flow, and quota races', () =
       const res = await svc.switchAccount('alice', { force: true, restartApp: true });
       assert.equal(res.changed, true);
       assert.equal(res.appRestarted, false);
+      assert.equal(res.appRestartReason, 'open ENOENT');
       assert.equal(res.target.alias, 'alice');
       assert.equal(await keyring.get(ANTIGRAVITY_KEYRING_SERVICE, ANTIGRAVITY_KEYRING_ACCOUNT), blobA);
     } finally {

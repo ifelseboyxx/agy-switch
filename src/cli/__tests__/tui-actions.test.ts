@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { PassThrough } from 'node:stream';
 import { describe, it } from 'node:test';
 
 import {
@@ -22,6 +21,7 @@ import type {
 import { createTuiActions, type TuiSessionContext } from '../tui-actions.ts';
 import type { TuiMode, TuiToast } from '../tui-view.ts';
 import { runInteractiveTui } from '../tui.ts';
+import { makeFakeTtyStreams } from './tty.ts';
 
 function makeBlob(email: string, rt: string): string {
   const json = JSON.stringify({
@@ -30,30 +30,6 @@ function makeBlob(email: string, rt: string): string {
     id_token_email: email,
   });
   return `${GO_KEYRING_BASE64_PREFIX}${Buffer.from(json, 'utf8').toString('base64')}`;
-}
-
-function makeFakeTtyStreams(): {
-  stdin: NodeJS.ReadStream;
-  stdout: NodeJS.WriteStream;
-  input: PassThrough;
-  output: PassThrough;
-} {
-  const input = new PassThrough();
-  const output = new PassThrough();
-  const stdin = Object.assign(input, {
-    isTTY: true,
-    isRaw: false,
-    setRawMode(mode: boolean) {
-      this.isRaw = mode;
-      return this;
-    },
-  }) as unknown as NodeJS.ReadStream;
-  const stdout = Object.assign(output, {
-    isTTY: true,
-    columns: 100,
-    rows: 30,
-  }) as unknown as NodeJS.WriteStream;
-  return { stdin, stdout, input, output };
 }
 
 void describe('TUI actions and lifecycle guards', () => {
@@ -160,7 +136,6 @@ void describe('TUI actions and lifecycle guards', () => {
         },
         setBusy: () => undefined,
         isClosed: () => false,
-        setUndoAlias: () => undefined,
         setExitSummary: () => undefined,
         getPreparedAdd: () => preparedRef,
         setPreparedAdd: (next) => {
@@ -226,7 +201,6 @@ void describe('TUI actions and lifecycle guards', () => {
       setMode: () => undefined,
       setBusy: () => undefined,
       isClosed: () => closed,
-      setUndoAlias: () => undefined,
       setExitSummary: () => undefined,
       getPreparedAdd: () => null,
       setPreparedAdd: () => undefined,

@@ -1,17 +1,15 @@
 import { ANTIGRAVITY_KEYRING_ACCOUNT, ANTIGRAVITY_KEYRING_SERVICE, VAULT_KEYRING_SERVICE } from '../core/constants.ts';
 import { withFileLock } from '../core/fs-utils.ts';
-import { normalizeAlias } from '../core/guards.ts';
+import { normalizeAlias, sanitizeDiagnosticText } from '../core/guards.ts';
 import { resolveLockPath, resolveSwitchHome } from '../core/paths.ts';
 import { decodeCredentialOffline, deriveProfileId } from '../core/token-codec.ts';
-import { deleteVaultSecret, readVaultSecret, writeVaultSecret } from '../keyring/chunked.ts';
+import { deleteVaultSecret, readVaultSecret } from '../keyring/chunked.ts';
 import { detectRunningAntigravityProcesses } from '../process/detector.ts';
 import { restartDesktopAppGracefully } from '../process/restart.ts';
 import { fetchActiveQuotaViaOfficialCli, findOfficialAgyBinary } from '../quota/agy-usage.ts';
 import { readLatestAgyHudQuota } from '../quota/hud-reader.ts';
 import {
   findAccountByCredential,
-  findAccountByQuery,
-  findClosestAccountAlias,
   readAccountIndexSync,
   removeAccountFromIndex,
   upsertAccountInIndex,
@@ -36,10 +34,15 @@ import type {
   SwitchAccountResult,
   SwitcherServiceDeps,
 } from '../types.ts';
+import { AccountError } from './account-error.ts';
 import { createAddFlowHandlers } from './add-flow.ts';
 import {
   assertAliasAvailable,
+  assertExpectedSession,
+  buildCurrentStatus,
   assertVaultIdentityMatches,
+  resolveSavedAccount,
+  resolveSwitchTarget,
   checkUnsavedActiveGuard,
   chooseDefaultAlias,
   detectAndCheckProcessGuard,
@@ -51,6 +54,9 @@ import {
   refreshActiveQuotaWithRaceGuard,
 } from './quota-sync.ts';
 import {
+  assertActiveUnchanged,
+  readVerifiedBackup,
+  writeVerifiedBackup,
   commitSwitchCredentialAndIndex,
   persistPostClearFloorOrRestore,
   syncDriftedTokenToVault,
@@ -74,83 +80,60 @@ export function createAccountSwitcherService(deps: SwitcherServiceDeps): Account
   const readActiveSecret = (): Promise<string | null> =>
     deps.keyring.get(ANTIGRAVITY_KEYRING_SERVICE, ANTIGRAVITY_KEYRING_ACCOUNT);
 
-  const buildCurrentStatus = (rawActive: string | null, accounts: readonly AccountRecord[]): CurrentStatus => {
-    if (rawActive === null || rawActive.trim().length === 0) {
-      return { signedIn: false, credential: null, matchedAccount: null, unsaved: false, tokenDrifted: false };
-    }
-    const credential = decodeCredentialOffline(rawActive);
-    const matchedAccount = findAccountByCredential(accounts, credential);
-    return {
-      signedIn: true,
-      credential,
-      matchedAccount,
-      unsaved: matchedAccount === null,
-      tokenDrifted: matchedAccount !== null && matchedAccount.payloadFingerprint !== credential.payloadFingerprint,
-    };
-  };
-
   const saveSecretIntoVaultLocked = async (
     rawSecret: string,
-    options: SaveAccountOptions = {},
+    options: SaveAccountOptions,
+    previousAccountId?: string | null,
   ): Promise<SaveAccountResult> => {
     const nowIso = (options.now ?? (() => new Date()))().toISOString();
     const index = readAccountIndexSync(switchHome);
     const summary = decodeCredentialOffline(rawSecret);
+    assertExpectedSession(summary, options.expectedPayloadFingerprint);
     const existing = findAccountByCredential(index.accounts, summary);
+    if (existing !== null) assertVaultIdentityMatches(existing, summary);
     const explicitAlias = options.alias !== undefined ? normalizeAlias(options.alias) : undefined;
 
-    if (existing !== null) {
-      const nextAlias = explicitAlias ?? existing.alias;
-      assertAliasAvailable(index.accounts, nextAlias, existing.id);
-      await writeVaultSecret(deps.keyring, vaultService, existing.id, rawSecret);
-      let updatedRecord: AccountRecord = {
-        ...existing,
-        alias: nextAlias,
-        email: summary.email ?? existing.email,
-        authMethod: summary.authMethod ?? existing.authMethod,
-        tokenFingerprint: summary.tokenFingerprint,
-        payloadFingerprint: summary.payloadFingerprint,
-        updatedAt: nowIso,
-      };
-      let nextIndex = upsertAccountInIndex(index, updatedRecord);
-      const merged = mergePassiveQuotaIfAvailable(nextIndex, updatedRecord, readPassiveQuota);
-      nextIndex = merged.index;
-      updatedRecord = merged.account;
-      writeAccountIndexSync(switchHome, nextIndex);
-      return { account: updatedRecord, created: false, updated: true };
-    }
-
-    const alias = explicitAlias ?? chooseDefaultAlias(summary, index.accounts);
-    assertAliasAvailable(index.accounts, alias);
-    const id = deriveProfileId(summary);
-    await writeVaultSecret(deps.keyring, vaultService, id, rawSecret);
-
-    let createdRecord: AccountRecord = {
-      id,
+    const alias = explicitAlias ?? existing?.alias ?? chooseDefaultAlias(summary, index.accounts);
+    assertAliasAvailable(index.accounts, alias, existing?.id);
+    const record: AccountRecord = {
+      ...existing,
+      id: existing?.id ?? deriveProfileId(summary),
       alias,
-      email: summary.email,
-      authMethod: summary.authMethod,
+      email: summary.email ?? existing?.email ?? null,
+      authMethod: summary.authMethod ?? existing?.authMethod ?? null,
       tokenFingerprint: summary.tokenFingerprint,
       payloadFingerprint: summary.payloadFingerprint,
-      savedAt: nowIso,
+      savedAt: existing?.savedAt ?? nowIso,
       updatedAt: nowIso,
-      lastSwitchedAt: null,
+      lastSwitchedAt: existing?.lastSwitchedAt ?? null,
     };
-    let nextIndex = upsertAccountInIndex(index, createdRecord);
-    const merged = mergePassiveQuotaIfAvailable(nextIndex, createdRecord, readPassiveQuota);
-    nextIndex = merged.index;
-    createdRecord = merged.account;
-    writeAccountIndexSync(switchHome, nextIndex);
-    return { account: createdRecord, created: true, updated: false };
+    await writeVerifiedBackup(deps.keyring, vaultService, record, rawSecret);
+    const nextIndex = upsertAccountInIndex(index, record, previousAccountId);
+    const merged = mergePassiveQuotaIfAvailable(nextIndex, record, readPassiveQuota);
+    writeAccountIndexSync(switchHome, merged.index);
+    return { account: merged.account, created: existing === null, updated: existing !== null };
+  };
+
+  const verifyOutgoingSession = async (account: AccountRecord | null, rawActive: string | null): Promise<void> => {
+    if (account !== null && rawActive !== null) {
+      const backup = await readVaultSecret(deps.keyring, vaultService, account.id);
+      if (backup !== rawActive) {
+        throw new AccountError(
+          { code: 'backup-stale', alias: account.alias },
+          `Vault backup for "${account.alias}" is missing or out of sync. Run "agy-switch save" before continuing.`,
+        );
+      }
+    }
+    await assertActiveUnchanged(deps.keyring, rawActive);
   };
 
   const addFlow = createAddFlowHandlers({
+    verifyOutgoingSession,
     keyring: deps.keyring,
     switchHome,
     vaultService,
     lockPath,
     readActiveSecret,
-    buildCurrentStatus,
     saveSecretIntoVaultLocked,
     detectProcesses,
     readPassiveQuota,
@@ -231,7 +214,8 @@ export function createAccountSwitcherService(deps: SwitcherServiceDeps): Account
       return withFileLock(lockPath, async () => {
         const rawActive = await readActiveSecret();
         if (rawActive === null || rawActive.trim().length === 0) {
-          throw new Error(
+          throw new AccountError(
+            { code: 'no-session' },
             'No active Antigravity session found in OS keyring. Sign in via official agy or Antigravity first.',
           );
         }
@@ -247,43 +231,14 @@ export function createAccountSwitcherService(deps: SwitcherServiceDeps): Account
         const rawActive = await readActiveSecret();
         const activeStatus = buildCurrentStatus(rawActive, index.accounts);
 
-        let target: AccountRecord | null;
-        if (query.trim() === '-') {
-          const prevId = index.previousAccountId ?? null;
-          const byPrev = prevId !== null ? (index.accounts.find((acc) => acc.id === prevId) ?? null) : null;
-          if (byPrev !== null && byPrev.id !== activeStatus.matchedAccount?.id) {
-            target = byPrev;
-          } else if (index.accounts.length === 2 && activeStatus.matchedAccount !== null) {
-            target = index.accounts.find((acc) => acc.id !== activeStatus.matchedAccount?.id) ?? null;
-          } else {
-            throw new Error(
-              'No previous account to switch back to yet. Run "agy-switch list" to inspect saved accounts.',
-            );
-          }
-        } else {
-          target = findAccountByQuery(index.accounts, query);
-        }
-
-        if (target === null) {
-          const closest = findClosestAccountAlias(index.accounts, query);
-          const hint = closest !== null ? ` Did you mean "${closest.alias}"?` : '';
-          throw new Error(`Account "${query}" not found.${hint} Run "agy-switch list" to inspect saved accounts.`);
-        }
-
-        const targetSecret = await readVaultSecret(deps.keyring, vaultService, target.id);
-        if (targetSecret === null) {
-          throw new Error(
-            `Vault credential missing for "${target.alias}" in OS keyring. Re-sign in and run "agy-switch save".`,
-          );
-        }
-        const targetSummary = decodeCredentialOffline(targetSecret);
-        assertVaultIdentityMatches(target, targetSummary);
-
+        assertExpectedSession(activeStatus.credential, options.expectedActiveFingerprint);
+        const target = resolveSwitchTarget(index, activeStatus.matchedAccount, query);
         if (activeStatus.matchedAccount?.id === target.id) {
-          let autoSaved = false;
+          let current = target;
           if (rawActive !== null && activeStatus.tokenDrifted && activeStatus.credential !== null) {
             options.onPhase?.('syncing-previous', target.alias);
             const synced = await syncDriftedTokenToVault({
+              switchHome,
               keyring: deps.keyring,
               vaultService,
               index,
@@ -292,21 +247,23 @@ export function createAccountSwitcherService(deps: SwitcherServiceDeps): Account
               rawSecret: rawActive,
               nowIso,
             });
-            index = synced.index;
-            writeAccountIndexSync(switchHome, index);
-            autoSaved = true;
+            current = synced.account;
+            await assertActiveUnchanged(deps.keyring, rawActive);
+          } else {
+            await verifyOutgoingSession(target, rawActive);
           }
           return {
-            target,
-            previousAccount: target,
+            target: current,
+            previousAccount: current,
             changed: false,
-            autoSavedPrevious: autoSaved,
+            autoSavedPrevious: activeStatus.tokenDrifted,
             autoSavedUnsavedAccount: null,
             runningProcesses: [],
             appRestarted: false,
           };
         }
 
+        const targetSecret = await readVerifiedBackup(deps.keyring, vaultService, target);
         let previousAccount = activeStatus.matchedAccount;
         let autoSavedUnsavedAccount: AccountRecord | null = null;
         if (activeStatus.signedIn && activeStatus.unsaved && activeStatus.credential !== null) {
@@ -339,6 +296,7 @@ export function createAccountSwitcherService(deps: SwitcherServiceDeps): Account
           if (activeStatus.tokenDrifted) {
             options.onPhase?.('syncing-previous', previousAccount.alias);
             const synced = await syncDriftedTokenToVault({
+              switchHome,
               keyring: deps.keyring,
               vaultService,
               index,
@@ -348,12 +306,13 @@ export function createAccountSwitcherService(deps: SwitcherServiceDeps): Account
               nowIso: (options.now ?? (() => new Date()))().toISOString(),
             });
             index = synced.index;
-            writeAccountIndexSync(switchHome, index);
             previousAccount = synced.account;
             autoSavedPrevious = true;
           }
         }
 
+        options.onPhase?.('writing-keyring', target.alias);
+        await verifyOutgoingSession(previousAccount, rawActive);
         const { switchedTarget } = await commitSwitchCredentialAndIndex({
           keyring: deps.keyring,
           switchHome,
@@ -361,21 +320,29 @@ export function createAccountSwitcherService(deps: SwitcherServiceDeps): Account
           index,
           target,
           targetSecret,
-          targetSummary,
           rawActive,
           previousAccount,
           options,
         });
 
         let appRestarted = false;
+        let appRestartReason: string | undefined;
         if (options.restartApp === true && running.some((p) => p.kind === 'antigravity-app')) {
           options.onPhase?.('restarting-app');
           try {
             const restartRes = await restartDesktop(running);
             appRestarted = restartRes.restarted;
-          } catch {
-            appRestarted = false;
+            if (!appRestarted) {
+              appRestartReason = sanitizeDiagnosticText(restartRes.reason ?? '', 'Restart the app manually.');
+            }
+          } catch (err: unknown) {
+            appRestartReason = sanitizeDiagnosticText(
+              err instanceof Error ? err.message : String(err),
+              'Restart the app manually.',
+            );
           }
+        } else if (options.restartApp === true) {
+          appRestartReason = 'No running desktop app detected. Open Antigravity manually.';
         }
 
         return {
@@ -386,6 +353,7 @@ export function createAccountSwitcherService(deps: SwitcherServiceDeps): Account
           autoSavedUnsavedAccount,
           runningProcesses: running,
           appRestarted,
+          ...(appRestartReason !== undefined ? { appRestartReason } : {}),
         };
       });
     },
@@ -393,12 +361,7 @@ export function createAccountSwitcherService(deps: SwitcherServiceDeps): Account
     async renameAccount(query: string, newAlias: string): Promise<RenameAccountResult> {
       return withFileLock(lockPath, () => {
         const index = readAccountIndexSync(switchHome);
-        const existing = findAccountByQuery(index.accounts, query);
-        if (existing === null) {
-          const closest = findClosestAccountAlias(index.accounts, query);
-          const hint = closest !== null ? ` Did you mean "${closest.alias}"?` : '';
-          throw new Error(`Account "${query}" not found.${hint}`);
-        }
+        const existing = resolveSavedAccount(index.accounts, query);
         const normalized = normalizeAlias(newAlias);
         assertAliasAvailable(index.accounts, normalized, existing.id);
         const updated: AccountRecord = {
@@ -414,12 +377,7 @@ export function createAccountSwitcherService(deps: SwitcherServiceDeps): Account
     async removeAccount(query: string): Promise<RemoveAccountResult> {
       return withFileLock(lockPath, async () => {
         const index = readAccountIndexSync(switchHome);
-        const existing = findAccountByQuery(index.accounts, query);
-        if (existing === null) {
-          const closest = findClosestAccountAlias(index.accounts, query);
-          const hint = closest !== null ? ` Did you mean "${closest.alias}"?` : '';
-          throw new Error(`Account "${query}" not found.${hint}`);
-        }
+        const existing = resolveSavedAccount(index.accounts, query);
         const rawActive = await readActiveSecret();
         const activeStatus = buildCurrentStatus(rawActive, index.accounts);
         const wasActive = activeStatus.matchedAccount?.id === existing.id;
@@ -438,6 +396,7 @@ export function createAccountSwitcherService(deps: SwitcherServiceDeps): Account
         }
         let index = readAccountIndexSync(switchHome);
         const status = buildCurrentStatus(rawActive, index.accounts);
+        assertExpectedSession(status.credential, options.expectedActiveFingerprint);
         if (status.unsaved && status.credential !== null) {
           await checkUnsavedActiveGuard(status.credential, options);
         }
@@ -451,6 +410,7 @@ export function createAccountSwitcherService(deps: SwitcherServiceDeps): Account
         if (status.matchedAccount !== null && status.credential !== null && status.tokenDrifted) {
           const latestAcc = index.accounts.find((a) => a.id === status.matchedAccount?.id) ?? status.matchedAccount;
           const synced = await syncDriftedTokenToVault({
+            switchHome,
             keyring: deps.keyring,
             vaultService,
             index,
@@ -462,6 +422,7 @@ export function createAccountSwitcherService(deps: SwitcherServiceDeps): Account
           index = synced.index;
           autoSavedAccount = synced.account;
         }
+        await verifyOutgoingSession(autoSavedAccount ?? status.matchedAccount, rawActive);
         const preClearIndex = withActiveQuotaFloor(index, nowIso);
         writeAccountIndexSync(switchHome, preClearIndex);
 

@@ -1,11 +1,17 @@
-import { normalizeAlias, sanitizeDiagnosticText } from '../core/guards.ts';
+import { MAX_ALIAS_LENGTH } from '../core/constants.ts';
+import { isValidAlias, sanitizeDiagnosticText } from '../core/guards.ts';
+import { decodeCredentialOffline } from '../core/token-codec.ts';
+import { findAccountByCredential, findAccountByQuery, findClosestAccountAlias } from '../store/account-store.ts';
 import type {
+  AccountIndex,
   AccountRecord,
+  CurrentStatus,
   DecodedCredentialSummary,
   RunningProcessInfo,
   SwitchAccountOptions,
   SwitchGuardPrompt,
 } from '../types.ts';
+import { AccountError, backupFingerprintMismatch, sessionChanged } from './account-error.ts';
 
 export function chooseDefaultAlias(summary: DecodedCredentialSummary, existing: readonly AccountRecord[]): string {
   const taken = new Set(existing.map((acc) => acc.alias.toLowerCase()));
@@ -14,25 +20,24 @@ export function chooseDefaultAlias(summary: DecodedCredentialSummary, existing: 
   if (summary.email !== null) {
     const localPart = summary.email.split('@')[0] ?? '';
     const cleanedLocal = localPart.replace(/[^A-Za-z0-9._+-]/g, '-').replace(/^-+|-+$/g, '');
-    if (cleanedLocal.length > 0 && cleanedLocal.length <= 64) {
+    if (isValidAlias(cleanedLocal)) {
       candidates.push(cleanedLocal);
     }
-    candidates.push(summary.email);
-  } else {
-    candidates.push(`account-${summary.tokenFingerprint.slice(0, 8)}`);
+    if (isValidAlias(summary.email)) candidates.push(summary.email);
   }
+  const fallbackBase = candidates[0] ?? `account-${summary.tokenFingerprint.slice(0, 8)}`;
+  if (candidates.length === 0) candidates.push(fallbackBase);
 
-  for (const rawCandidate of candidates) {
-    const normalized = normalizeAlias(rawCandidate);
-    if (!taken.has(normalized.toLowerCase())) return normalized;
-  }
-
-  const fallbackBase = normalizeAlias(candidates[0] ?? `account-${summary.tokenFingerprint.slice(0, 8)}`);
-  for (let suffix = 2; suffix < 1000; suffix += 1) {
-    const candidate = normalizeAlias(`${fallbackBase}-${suffix}`);
+  for (const candidate of candidates) {
     if (!taken.has(candidate.toLowerCase())) return candidate;
   }
-  throw new Error('Unable to generate a unique alias; pass --alias explicitly.');
+
+  for (let suffix = 2; suffix < 1000; suffix += 1) {
+    const ending = `-${suffix}`;
+    const candidate = fallbackBase.slice(0, MAX_ALIAS_LENGTH - ending.length) + ending;
+    if (!taken.has(candidate.toLowerCase())) return candidate;
+  }
+  throw new AccountError({ code: 'alias-exhausted' }, 'Unable to generate a unique alias; pass --alias explicitly.');
 }
 
 export function assertAliasAvailable(
@@ -43,7 +48,10 @@ export function assertAliasAvailable(
   const lower = alias.toLowerCase();
   const conflict = accounts.find((acc) => acc.alias.toLowerCase() === lower && acc.id !== ignoreAccountId);
   if (conflict !== undefined) {
-    throw new Error(`Alias "${alias}" is already used by account "${conflict.email ?? conflict.id}".`);
+    throw new AccountError(
+      { code: 'alias-conflict', alias },
+      `Alias "${alias}" is already used by account "${conflict.email ?? conflict.id}".`,
+    );
   }
 }
 
@@ -56,24 +64,29 @@ export function isSameCredential(a: DecodedCredentialSummary | null, b: DecodedC
 export function assertVaultIdentityMatches(record: AccountRecord, decoded: DecodedCredentialSummary): void {
   const idEmail = record.id.startsWith('email:') ? record.id.slice('email:'.length) : null;
   if (idEmail !== null && record.email !== null && idEmail !== record.email) {
-    throw new Error(`Vault integrity mismatch for "${record.alias}": account id does not match email.`);
+    throw new AccountError(
+      { code: 'backup-identity', alias: record.alias },
+      `Vault integrity mismatch for "${record.alias}": account id does not match email.`,
+    );
   }
   const expectedEmail = record.email ?? idEmail;
   if (expectedEmail !== null) {
     if (decoded.email === null) {
-      throw new Error(
+      throw new AccountError(
+        { code: 'backup-identity', alias: record.alias },
         `Vault integrity mismatch for "${record.alias}": expected "${expectedEmail}" but decoded credential has no email.`,
       );
     }
     if (expectedEmail !== decoded.email) {
-      throw new Error(
+      throw new AccountError(
+        { code: 'backup-identity', alias: record.alias },
         `Vault integrity mismatch for "${record.alias}": expected "${expectedEmail}" but found "${decoded.email}".`,
       );
     }
     return;
   }
   if (record.tokenFingerprint !== decoded.tokenFingerprint) {
-    throw new Error(`Vault fingerprint mismatch for "${record.alias}". Run "agy-switch doctor" to inspect.`);
+    throw backupFingerprintMismatch(record.alias);
   }
 }
 
@@ -96,11 +109,15 @@ export async function detectAndCheckProcessGuard(
     if (options.confirmProceed !== undefined) {
       const allowed = await options.confirmProceed(prompt);
       if (!allowed) {
-        throw new Error('Operation cancelled because running Antigravity processes could not be verified.');
+        throw new AccountError(
+          { code: 'probe-cancelled' },
+          'Operation cancelled because running Antigravity processes could not be verified.',
+        );
       }
       return [];
     }
-    throw new Error(
+    throw new AccountError(
+      { code: 'process-probe', detail },
       `Unable to verify whether Antigravity is running (${detail}). Close active sessions and re-run with --force to override.`,
     );
   }
@@ -122,11 +139,15 @@ export async function checkProcessGuard(
   if (options.confirmProceed !== undefined) {
     const allowed = await options.confirmProceed(prompt);
     if (!allowed) {
-      throw new Error('Operation cancelled because Antigravity is currently running.');
+      throw new AccountError(
+        { code: 'running-cancelled' },
+        'Operation cancelled because Antigravity is currently running.',
+      );
     }
     return;
   }
-  throw new Error(
+  throw new AccountError(
+    { code: 'process-running', detail: summary },
     `Refused to modify credentials while Antigravity is running (${summary}). Close active sessions first or pass --force.`,
   );
 }
@@ -145,11 +166,77 @@ export async function checkUnsavedActiveGuard(
   if (options.confirmProceed !== undefined) {
     const allowed = await options.confirmProceed(prompt);
     if (!allowed) {
-      throw new Error('Operation cancelled to protect unsaved active session. Run "agy-switch save" first.');
+      throw new AccountError(
+        { code: 'unsaved-cancelled' },
+        'Operation cancelled to protect unsaved active session. Run "agy-switch save" first.',
+      );
     }
     return;
   }
-  throw new Error(
+  throw new AccountError(
+    { code: 'unsaved', detail: label },
     `Current active session (${label}) is not saved. Run "agy-switch save" first or pass --discard-unsaved.`,
+  );
+}
+
+export function assertExpectedSession(
+  credential: DecodedCredentialSummary | null,
+  expected: string | null | undefined,
+): void {
+  if (expected !== undefined && (credential?.payloadFingerprint ?? null) !== expected) {
+    throw sessionChanged();
+  }
+}
+
+export function buildCurrentStatus(rawActive: string | null, accounts: readonly AccountRecord[]): CurrentStatus {
+  if (rawActive === null || rawActive.trim().length === 0) {
+    return { signedIn: false, credential: null, matchedAccount: null, unsaved: false, tokenDrifted: false };
+  }
+  const credential = decodeCredentialOffline(rawActive);
+  const matchedAccount = findAccountByCredential(accounts, credential);
+  return {
+    signedIn: true,
+    credential,
+    matchedAccount,
+    unsaved: matchedAccount === null,
+    tokenDrifted: matchedAccount !== null && matchedAccount.payloadFingerprint !== credential.payloadFingerprint,
+  };
+}
+
+export function matchesVaultFingerprints(account: AccountRecord, summary: DecodedCredentialSummary): boolean {
+  return (
+    account.tokenFingerprint === summary.tokenFingerprint && account.payloadFingerprint === summary.payloadFingerprint
+  );
+}
+
+export function resolveSwitchTarget(
+  index: Pick<AccountIndex, 'accounts' | 'previousAccountId'>,
+  active: AccountRecord | null,
+  query: string,
+): AccountRecord {
+  const { accounts, previousAccountId } = index;
+  if (query.trim() === '-') {
+    const previous = accounts.find((acc) => acc.id === previousAccountId && acc.id !== active?.id);
+    if (previous !== undefined) return previous;
+    if (accounts.length === 2 && active !== null) {
+      const other = accounts.find((acc) => acc.id !== active.id);
+      if (other !== undefined) return other;
+    }
+    throw new AccountError(
+      { code: 'no-previous' },
+      'No previous account to switch back to yet. Run "agy-switch list" to inspect saved accounts.',
+    );
+  }
+  return resolveSavedAccount(accounts, query);
+}
+
+export function resolveSavedAccount(accounts: readonly AccountRecord[], query: string): AccountRecord {
+  const target = findAccountByQuery(accounts, query);
+  if (target !== null) return target;
+  const closest = findClosestAccountAlias(accounts, query);
+  const hint = closest !== null ? ` Did you mean "${closest.alias}"?` : '';
+  throw new AccountError(
+    { code: 'account-missing', query, suggestion: closest?.alias },
+    `Account "${query}" not found.${hint} Run "agy-switch list" to inspect saved accounts.`,
   );
 }

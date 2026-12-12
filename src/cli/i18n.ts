@@ -1,4 +1,4 @@
-import type { CliLocale, SwitchProgressPhase } from '../types.ts';
+import type { CliLocale, RunningProcessInfo, SwitchProgressPhase } from '../types.ts';
 import { GLYPH } from './ui-tokens.ts';
 
 const VALID_EN_TAGS: ReadonlySet<string> = new Set(['en', 'en-us', 'en-gb']);
@@ -18,6 +18,18 @@ export function normalizeCliLocale(raw: string | undefined): CliLocale | null {
 
 export function resolveCliLocale(flagLang: CliLocale | undefined): CliLocale {
   return flagLang ?? 'en';
+}
+
+export function formatAppRestartReason(
+  reason: string,
+  processes: readonly RunningProcessInfo[],
+  locale: CliLocale,
+): string {
+  if (locale === 'en') return reason;
+  if (!processes.some((p) => p.kind === 'antigravity-app')) {
+    return '未检测到正在运行的 Antigravity 桌面端，请手动打开。';
+  }
+  return `请手动重启桌面端。系统提示：${reason}`;
 }
 
 export interface QuotaMessages {
@@ -93,38 +105,27 @@ export interface TuiMessages {
   readonly quotaRefreshing: string;
   readonly emptySignedInReady: (email: string) => string;
   readonly emptySignedInSaveHint: (aliasHint: string) => string;
-  readonly emptySignedInAddHint: string;
   readonly emptyNoAccounts: string;
-  readonly emptySignInPrefix: string;
-  readonly emptySignInSuffix: string;
+  readonly emptySignIn: string;
   readonly settledActive: string;
   readonly confirmRemoveTitle: (label: string) => string;
   readonly confirmRemoveHint: string;
-  readonly confirmUnsavedTitle: (email: string) => string;
-  readonly confirmUnsavedSaveAction: (alias: string) => string;
-  readonly confirmUnsavedOtherActions: string;
+  readonly confirmUnsavedTitle: string;
+  readonly footerUnsaved: (alias: string) => string;
   readonly confirmRunningTitle: (procLabel: string) => string;
   readonly confirmRunningHint: string;
-  readonly confirmRunningRestartAction: string;
-  readonly confirmRunningSwitchOnlyActions: string;
-  readonly confirmRunningAnywayAction: string;
-  readonly confirmAddRunningTitle: (procLabel: string) => string;
   readonly confirmAddRunningHint: string;
-  readonly confirmAddRunningAnywayAction: string;
-  readonly confirmCancelAction: string;
   readonly guidedAddTitle: string;
-  readonly guidedAddSubtitle: string;
   readonly guidedAddAutoSaved: (alias: string) => string;
   readonly guidedAddBackedUp: (label: string) => string;
-  readonly guidedAddReady: string;
-  readonly guidedAddStep1Prefix: string;
-  readonly guidedAddStep1Mid: string;
-  readonly guidedAddStep1Suffix: string;
-  readonly guidedAddStep2: string;
+  readonly guidedAddInstructions: string;
+  readonly waitingForLogin: string;
+  readonly resize: string;
+  readonly toastKeptUnsaved: string;
+  readonly toastKeptLogin: string;
   readonly footerInput: string;
   readonly footerRemoveConfirm: string;
   readonly footerRemoveKeep: string;
-  readonly footerUnsaved: string;
   readonly footerRunningApp: string;
   readonly footerRunningCli: string;
   readonly footerAddRunning: string;
@@ -162,6 +163,8 @@ export interface TuiMessages {
   readonly toastAutoSaved: (alias: string) => string;
   readonly toastSynced: (alias: string) => string;
   readonly toastRestartedApp: string;
+  readonly toastAppRestartReason: (reason: string) => string;
+  readonly toastQuotaAccountChanged: string;
   readonly toastNoActiveSessionSave: string;
   readonly toastCancelledAddRestored: (alias: string) => string;
   readonly toastCancelledAdd: string;
@@ -205,43 +208,33 @@ const EN_TUI: TuiMessages = {
   processRunning: (procLabel) => `${procLabel} running`,
   quotaRefreshing: 'Refreshing via official agy usage...',
   emptySignedInReady: (email) => `Ready to save <${email}> into OS keyring vault.`,
-  emptySignedInSaveHint: (aliasHint) => `Press Enter to save as "${aliasHint}"`,
-  emptySignedInAddHint: 'or [a] to add another.',
-  emptyNoAccounts: 'No saved accounts in OS keyring vault yet.',
-  emptySignInPrefix: 'Sign in via official agy CLI or Antigravity App, then press ',
-  emptySignInSuffix: ' to save.',
+  emptySignedInSaveHint: (aliasHint) => `Press [s] or Enter, then confirm "${aliasHint}"`,
+  emptyNoAccounts: 'No saved accounts yet.',
+  emptySignIn: 'Sign in via agy or Antigravity App, then press [s] to save.',
   settledActive: 'active',
   confirmRemoveTitle: (label) => `Remove "${label}" from OS keyring vault?`,
-  confirmRemoveHint: 'Active login session stays intact. Press [y] to delete or [Esc] to keep.',
-  confirmUnsavedTitle: (email) => `Active session <${email}> is not saved yet`,
-  confirmUnsavedSaveAction: (alias) => `[Enter] Save as "${alias}" & switch`,
-  confirmUnsavedOtherActions: '[d] Discard & switch  [Esc] Cancel',
+  confirmRemoveHint: 'Your active login will stay signed in.',
+  confirmUnsavedTitle: 'Current login is unsaved.',
+  footerUnsaved: (alias) => `[Enter] Save as "${alias}" & switch  [d] Discard & switch  [Esc] Cancel`,
   confirmRunningTitle: (procLabel) => `${procLabel} is running`,
   confirmRunningHint: '(keeps old token until restarted)',
-  confirmRunningRestartAction: '[Enter] Switch & gracefully restart App',
-  confirmRunningSwitchOnlyActions: '[s] Switch only  [Esc] Cancel',
-  confirmRunningAnywayAction: '[Enter] Switch anyway',
-  confirmAddRunningTitle: (procLabel) => `${procLabel} is running`,
   confirmAddRunningHint: '(guided add clears the active keyring slot while waiting)',
-  confirmAddRunningAnywayAction: '[Enter] Continue guided add',
-  confirmCancelAction: '[Esc] Cancel',
-  guidedAddTitle: 'Add Account',
-  guidedAddSubtitle: '(100% official login · auto-detecting)',
-  guidedAddAutoSaved: (alias) => `Auto-saved "${alias}" to OS keyring vault and cleared active slot.`,
-  guidedAddBackedUp: (label) => `Previous account "${label}" is safely backed up in OS keyring vault.`,
-  guidedAddReady: 'Active OS keyring slot is ready for a new official sign-in.',
-  guidedAddStep1Prefix: '1. Sign in via official ',
-  guidedAddStep1Mid: ' CLI or ',
-  guidedAddStep1Suffix: '.',
-  guidedAddStep2: 'Waiting for new OS keyring session...',
+  guidedAddTitle: '2/3  Waiting for a new login',
+  guidedAddAutoSaved: (alias) => `Auto-saved "${alias}" before signing out.`,
+  guidedAddBackedUp: (label) => `Backed up "${label}" before signing out.`,
+  guidedAddInstructions: 'Sign in with agy in another terminal or use the Antigravity App.',
+  waitingForLogin: 'Waiting for login',
+  resize: 'Enlarge terminal',
+  toastKeptUnsaved: 'Cancelled add. Kept the new login unsaved. Press [s] to save.',
+  toastKeptLogin: 'Cancelled add. Kept the current login.',
   footerInput: '[Enter] Confirm  [Esc] Cancel',
   footerRemoveConfirm: '[y] Remove',
   footerRemoveKeep: '[n / Esc] Keep',
-  footerUnsaved: '[Enter] Save & switch  [d] Discard  [Esc] Cancel',
   footerRunningApp: '[Enter] Switch & restart App  [s] Switch only  [Esc] Cancel',
   footerRunningCli: '[Enter] Switch anyway  [Esc] Cancel',
   footerAddRunning: '[Enter] Continue add  [Esc] Cancel',
-  footerGuidedCancel: (previousLabel) => `[Esc] Cancel${previousLabel !== null ? ` & restore "${previousLabel}"` : ''}`,
+  footerGuidedCancel: (previousLabel) =>
+    `[Esc] Cancel${previousLabel !== null ? ` & try to restore "${previousLabel}"` : ''}`,
   footerWorking: 'Working safely inside OS keyring...',
   footerEmptySave: '[Enter] Save',
   footerCancelQuota: '[Esc] Cancel quota',
@@ -262,7 +255,7 @@ const EN_TUI: TuiMessages = {
   promptNewAlias: 'New alias: ',
   promptAlias: 'Alias: ',
   saveTitle: (email) => `Save <${email}>`,
-  detectedTitle: (email) => `Detected <${email}>`,
+  detectedTitle: (email) => `3/3  Detected <${email}>`,
   toastRefreshedKeyring: 'Refreshed OS keyring status.',
   toastCancelledQuota: 'Cancelled quota refresh.',
   toastNoActiveSessionQuota: 'No active session in OS keyring. Sign in first before refreshing quota.',
@@ -275,10 +268,12 @@ const EN_TUI: TuiMessages = {
   toastAutoSaved: (alias) => `auto-saved "${alias}"`,
   toastSynced: (alias) => `synced "${alias}"`,
   toastRestartedApp: 'restarted App',
+  toastAppRestartReason: (reason) => `App restart · ${reason}`,
+  toastQuotaAccountChanged: 'Active account changed. Refresh quota again.',
   toastNoActiveSessionSave: 'No active session in OS keyring. Sign in via official agy or App first.',
   toastCancelledAddRestored: (alias) => `Cancelled add ${GLYPH.dot} restored "${alias}".`,
   toastCancelledAdd: 'Cancelled add flow.',
-  workingPreparingAdd: 'Protecting active session & preparing OS keyring...',
+  workingPreparingAdd: '1/3  Backing up the current login...',
   guidedAddSameAccountHint: (email) => `Detected same account (${email}). Sign in with a different Google account.`,
   workingSaving: 'Saving to OS keyring vault...',
   toastSaved: (created, identity) => `${created ? 'Saved' : 'Updated'} ${identity}.`,
@@ -333,43 +328,32 @@ const ZH_TUI: TuiMessages = {
   processRunning: (procLabel) => `${procLabel} 运行中`,
   quotaRefreshing: '正在通过官方 agy usage 刷新额度...',
   emptySignedInReady: (email) => `已检测到当前会话 <${email}>，可直接存入系统钥匙串 Vault。`,
-  emptySignedInSaveHint: (aliasHint) => `按 Enter 保存为 "${aliasHint}"`,
-  emptySignedInAddHint: '或按 [a] 添加新账号。',
-  emptyNoAccounts: '系统钥匙串 Vault 中暂无已保存账号。',
-  emptySignInPrefix: '请先在官方 agy CLI 或 Antigravity App 登录，再按 ',
-  emptySignInSuffix: ' 保存。',
+  emptySignedInSaveHint: (aliasHint) => `按 [s] 或 Enter，再确认别名 "${aliasHint}"`,
+  emptyNoAccounts: '暂无已保存账号。',
+  emptySignIn: '请先在 agy 或 Antigravity App 登录，再按 [s] 保存。',
   settledActive: '当前活跃',
   confirmRemoveTitle: (label) => `确认从系统钥匙串 Vault 删除 "${label}"？`,
-  confirmRemoveHint: '当前活跃登录态不会受影响。按 [y] 确认删除，按 [Esc] 保留。',
-  confirmUnsavedTitle: (email) => `当前活跃会话 <${email}> 尚未保存`,
-  confirmUnsavedSaveAction: (alias) => `[Enter] 保存为 "${alias}" 并切换`,
-  confirmUnsavedOtherActions: '[d] 放弃并切换  [Esc] 取消',
+  confirmRemoveHint: '只删除备份，当前登录不受影响。',
+  confirmUnsavedTitle: '当前登录尚未保存。',
+  footerUnsaved: (alias) => `[Enter] 保存为 "${alias}" 并切换  [d] 放弃并切换  [Esc] 取消`,
   confirmRunningTitle: (procLabel) => `${procLabel} 正在运行`,
   confirmRunningHint: '（重启前仍沿用旧 Token）',
-  confirmRunningRestartAction: '[Enter] 切换并优雅重启 App',
-  confirmRunningSwitchOnlyActions: '[s] 仅切换  [Esc] 取消',
-  confirmRunningAnywayAction: '[Enter] 仍要切换',
-  confirmAddRunningTitle: (procLabel) => `${procLabel} 正在运行`,
   confirmAddRunningHint: '（引导添加期间会暂时清空活跃钥匙串槽）',
-  confirmAddRunningAnywayAction: '[Enter] 仍要继续添加',
-  confirmCancelAction: '[Esc] 取消',
-  guidedAddTitle: '添加账号',
-  guidedAddSubtitle: '（100% 官方登录 · 自动侦测）',
-  guidedAddAutoSaved: (alias) => `已自动将 "${alias}" 存入系统钥匙串 Vault 并清空活跃槽。`,
-  guidedAddBackedUp: (label) => `原账号 "${label}" 已安全备份在系统钥匙串 Vault 中。`,
-  guidedAddReady: '当前活跃钥匙串槽已就绪，可直接进行官方登录。',
-  guidedAddStep1Prefix: '1. 请在官方 ',
-  guidedAddStep1Mid: ' CLI 或 ',
-  guidedAddStep1Suffix: ' 中登录新账号。',
-  guidedAddStep2: '正在等待系统钥匙串出现新会话...',
+  guidedAddTitle: '2/3  等待新账号登录',
+  guidedAddAutoSaved: (alias) => `已自动保存原账号 "${alias}"。`,
+  guidedAddBackedUp: (label) => `已备份原账号 "${label}"。`,
+  guidedAddInstructions: '请在另一个终端用 agy 登录，或在 Antigravity App 登录。',
+  waitingForLogin: '等待登录',
+  resize: '请放大终端',
+  toastKeptUnsaved: '已取消添加。新登录已保留，尚未保存，按 [s] 保存。',
+  toastKeptLogin: '已取消添加，保留当前登录。',
   footerInput: '[Enter] 确认  [Esc] 取消',
   footerRemoveConfirm: '[y] 删除',
   footerRemoveKeep: '[n / Esc] 保留',
-  footerUnsaved: '[Enter] 保存并切换  [d] 放弃  [Esc] 取消',
   footerRunningApp: '[Enter] 切换并重启 App  [s] 仅切换  [Esc] 取消',
   footerRunningCli: '[Enter] 仍要切换  [Esc] 取消',
   footerAddRunning: '[Enter] 仍要继续  [Esc] 取消',
-  footerGuidedCancel: (previousLabel) => `[Esc] 取消${previousLabel !== null ? `并恢复 "${previousLabel}"` : ''}`,
+  footerGuidedCancel: (previousLabel) => `[Esc] 取消${previousLabel !== null ? `并尝试恢复 "${previousLabel}"` : ''}`,
   footerWorking: '正在安全操作系统钥匙串...',
   footerEmptySave: '[Enter] 保存',
   footerCancelQuota: '[Esc] 取消刷新',
@@ -390,7 +374,7 @@ const ZH_TUI: TuiMessages = {
   promptNewAlias: '新别名: ',
   promptAlias: '别名: ',
   saveTitle: (email) => `保存 <${email}>`,
-  detectedTitle: (email) => `检测到新账号 <${email}>`,
+  detectedTitle: (email) => `3/3  检测到新账号 <${email}>`,
   toastRefreshedKeyring: '已刷新系统钥匙串状态。',
   toastCancelledQuota: '已取消额度刷新。',
   toastNoActiveSessionQuota: '系统钥匙串中暂无活跃会话，请先登录后再查询额度。',
@@ -403,10 +387,12 @@ const ZH_TUI: TuiMessages = {
   toastAutoSaved: (alias) => `已自动保存 "${alias}"`,
   toastSynced: (alias) => `已同步 "${alias}"`,
   toastRestartedApp: '已重启 App',
+  toastAppRestartReason: (reason) => `App 重启 · ${reason}`,
+  toastQuotaAccountChanged: '当前账号已变更，请重新刷新额度。',
   toastNoActiveSessionSave: '系统钥匙串中暂无活跃会话，请先通过官方 agy 或 App 登录。',
   toastCancelledAddRestored: (alias) => `已取消添加 ${GLYPH.dot} 已恢复 "${alias}"。`,
   toastCancelledAdd: '已取消添加流程。',
-  workingPreparingAdd: '正在保护当前会话并准备系统钥匙串...',
+  workingPreparingAdd: '1/3  正在备份当前登录...',
   guidedAddSameAccountHint: (email) => `检测到同一账号 (${email})，请改用另一个 Google 账号登录。`,
   workingSaving: '正在写入系统钥匙串 Vault...',
   toastSaved: (created, identity) => `${created ? '已保存' : '已更新'} ${identity}。`,

@@ -4,7 +4,6 @@ import type {
   AccountQuotaSnapshot,
   AccountRecord,
   CliLocale,
-  DecodedCredentialSummary,
   ListAccountsResult,
   RunningProcessInfo,
 } from '../types.ts';
@@ -17,13 +16,12 @@ import {
   type TerminalLogoPlacement,
 } from './logo.ts';
 import { formatQuotaCompactBadge, formatQuotaDetailLine } from './quota-format.ts';
+import { formatProcessSummary, renderDrawer, renderFooter } from './tui-drawer.ts';
 import {
   GLYPH,
   SPINNER_FRAMES,
   accent,
   clipAnsiLine,
-  danger,
-  formatIdentity,
   formatRelativeTime,
   muted,
   padEndVisible,
@@ -32,6 +30,7 @@ import {
   truncateEnd,
   visibleLength,
   warning,
+  wrapText,
 } from './ui-tokens.ts';
 
 export type TuiToastTone = 'ok' | 'info' | 'warn' | 'err';
@@ -42,17 +41,24 @@ export interface TuiToast {
   readonly settled: boolean;
 }
 
+export interface UnsavedDecision {
+  readonly autoSaveUnsaved: boolean;
+  readonly discardUnsaved: boolean;
+  readonly expectedActiveFingerprint: string | null;
+}
+
 export type TuiMode =
   | { readonly kind: 'idle' }
-  | {
+  | ({
       readonly kind: 'input';
-      readonly purpose: 'save' | 'rename' | 'add-alias';
       readonly title: string;
       readonly prompt: string;
       readonly placeholder: string;
       readonly value: string;
-      readonly targetAlias?: string;
-    }
+    } & (
+      | { readonly purpose: 'save' | 'add-alias'; readonly expectedPayloadFingerprint: string }
+      | { readonly purpose: 'rename'; readonly targetId: string }
+    ))
   | {
       readonly kind: 'confirm-remove';
       readonly target: AccountRecord;
@@ -60,19 +66,19 @@ export type TuiMode =
   | {
       readonly kind: 'confirm-switch-unsaved';
       readonly target: AccountRecord;
+      readonly expectedActiveFingerprint: string;
       readonly activeEmail: string | null;
       readonly suggestedAlias: string;
     }
-  | {
+  | (UnsavedDecision & {
       readonly kind: 'confirm-switch-running';
       readonly target: AccountRecord;
       readonly processes: readonly RunningProcessInfo[];
-      readonly autoSaveUnsaved: boolean;
-      readonly discardUnsaved: boolean;
       readonly probeFailed?: boolean;
-    }
+    })
   | {
       readonly kind: 'confirm-add-running';
+      readonly expectedActiveFingerprint: string | null;
       readonly processes: readonly RunningProcessInfo[];
       readonly probeFailed?: boolean;
     }
@@ -80,7 +86,6 @@ export type TuiMode =
       readonly kind: 'guided-add';
       readonly previousLabel: string | null;
       readonly autoSavedAlias: string | null;
-      readonly detected: DecodedCredentialSummary | null;
       readonly statusHint: string | null;
     }
   | {
@@ -126,16 +131,7 @@ function rail(color: boolean, focused: boolean = false): string {
   return focused ? accent(GLYPH.railFocus, color) : muted(GLYPH.rail, color);
 }
 
-function formatProcessSummary(procs: readonly RunningProcessInfo[], t: TuiMessages, probeFailed?: boolean): string {
-  if (probeFailed === true) return t.processProbeUnknown;
-  const hasApp = procs.some((p) => p.kind === 'antigravity-app');
-  const hasCli = procs.some((p) => p.kind === 'agy-cli');
-  if (hasApp && hasCli) return t.processBoth;
-  if (hasApp) return 'Antigravity.app';
-  return 'agy CLI';
-}
-
-interface TuiRenderContext {
+export interface TuiRenderContext {
   readonly state: TuiViewState;
   readonly cols: number;
   readonly color: boolean;
@@ -149,7 +145,9 @@ function renderActiveStrip(ctx: TuiRenderContext): string[] {
   const { status } = state.list;
   const r = rail(color);
 
-  if (status.signedIn && status.credential !== null) {
+  if (state.mode.kind === 'guided-add' && !status.signedIn) {
+    lines.push(`${r}  ${muted(t.labelActive, color)}${accent(t.waitingForLogin, color)}`);
+  } else if (status.signedIn && status.credential !== null) {
     const email = stripTerminalControlChars(status.credential.email ?? t.unknownEmail);
     if (status.matchedAccount !== null) {
       const alias = stripTerminalControlChars(status.matchedAccount.alias);
@@ -168,7 +166,7 @@ function renderActiveStrip(ctx: TuiRenderContext): string[] {
     lines.push(`${r}  ${muted(t.labelActive, color)}${muted(`${GLYPH.inactive} ${t.notSignedIn}`, color)}`);
   }
 
-  if (state.runningProcesses.length > 0) {
+  if (state.runningProcesses.length > 0 && state.mode.kind === 'idle') {
     const procLabel = formatProcessSummary(state.runningProcesses, t);
     lines.push(
       `${r}  ${muted(t.labelNotice, color)}${warning(GLYPH.warn, color)} ${warning(t.processRunning(procLabel), color)}`,
@@ -196,21 +194,23 @@ function renderActiveStrip(ctx: TuiRenderContext): string[] {
   return lines;
 }
 
-function renderAccountRows(ctx: TuiRenderContext): string[] {
+function renderAccountRows(ctx: TuiRenderContext, focus: number): string[] {
   const { state, cols, color, locale, t } = ctx;
   const { accounts, status } = state.list;
   const r = rail(color);
   const lines: string[] = [];
 
   if (accounts.length === 0) {
+    if (state.mode.kind !== 'idle') return [];
+    const hint = (text: string) => wrapText(stripTerminalControlChars(text), cols - 3);
     if (status.signedIn && status.credential !== null) {
       const email = status.credential.email ?? t.activeSessionFallback;
       const aliasHint = state.suggestedSaveAlias ?? 'default';
-      lines.push(`${r}  ${t.emptySignedInReady(email)}`);
-      lines.push(`${r}  ${accent(t.emptySignedInSaveHint(aliasHint), color)} ${muted(t.emptySignedInAddHint, color)}`);
+      lines.push(...hint(t.emptySignedInReady(email)).map((line) => `${r}  ${line}`));
+      lines.push(...hint(t.emptySignedInSaveHint(aliasHint)).map((line) => `${r}  ${accent(line, color)}`));
     } else {
-      lines.push(`${r}  ${muted(t.emptyNoAccounts, color)}`);
-      lines.push(`${r}  ${t.emptySignInPrefix}${accent('[s]', color)}${t.emptySignInSuffix}`);
+      lines.push(...hint(t.emptyNoAccounts).map((line) => `${r}  ${muted(line, color)}`));
+      lines.push(...hint(t.emptySignIn).map((line) => `${r}  ${line}`));
     }
     return lines;
   }
@@ -233,7 +233,11 @@ function renderAccountRows(ctx: TuiRenderContext): string[] {
   for (let i = 0; i < accounts.length; i += 1) {
     const acc = accounts[i];
     if (acc === undefined) continue;
-    const focused = i === state.cursor && state.mode.kind === 'idle';
+    const focused =
+      i === focus &&
+      (state.mode.kind === 'idle' ||
+        'target' in state.mode ||
+        (state.mode.kind === 'input' && state.mode.purpose === 'rename'));
     const isActive = acc.id === activeId;
     const justSettled = state.settledAccountId === acc.id;
 
@@ -270,163 +274,12 @@ function renderAccountRows(ctx: TuiRenderContext): string[] {
   return lines;
 }
 
-function renderModeDrawer(ctx: TuiRenderContext): string[] {
-  const { state, color, t } = ctx;
-  const { mode } = state;
-  const branch = accent(GLYPH.railBranch, color);
-  const r = rail(color);
-
-  if (mode.kind === 'idle') return [];
-
-  if (mode.kind === 'working') {
-    const glyph = state.reducedMotion
-      ? accent(GLYPH.dot, color)
-      : accent(SPINNER_FRAMES[state.spinnerFrame % SPINNER_FRAMES.length] ?? '◐', color);
-    return [r, `${branch}  ${glyph} ${strong(mode.label, color)}`];
-  }
-
-  if (mode.kind === 'input') {
-    const shown =
-      mode.value.length > 0
-        ? strong(mode.value, color)
-        : mode.placeholder.length > 0
-          ? muted(mode.placeholder, color)
-          : '';
-    const cursorBlock = accent('_', color);
-    return [r, `${branch}  ${accent(mode.title, color)}`, `${r}  ${mode.prompt}${shown}${cursorBlock}`];
-  }
-
-  if (mode.kind === 'confirm-remove') {
-    const label = formatIdentity(mode.target.alias, mode.target.email);
-    return [
-      r,
-      `${branch}  ${danger(GLYPH.warn, color)} ${strong(t.confirmRemoveTitle(label), color)}`,
-      `${r}  ${muted(t.confirmRemoveHint, color)}`,
-    ];
-  }
-
-  if (mode.kind === 'confirm-switch-unsaved') {
-    const emailLabel = mode.activeEmail ?? t.currentSessionFallback;
-    return [
-      r,
-      `${branch}  ${warning(GLYPH.warn, color)} ${strong(t.confirmUnsavedTitle(emailLabel), color)}`,
-      `${r}  ${accent(t.confirmUnsavedSaveAction(mode.suggestedAlias), color)}  ${muted(t.confirmUnsavedOtherActions, color)}`,
-    ];
-  }
-
-  if (mode.kind === 'confirm-switch-running') {
-    const procLabel = formatProcessSummary(mode.processes, t, mode.probeFailed);
-    const hasApp = mode.processes.some((p) => p.kind === 'antigravity-app');
-    const actionLine = hasApp
-      ? `${accent(t.confirmRunningRestartAction, color)}  ${muted(t.confirmRunningSwitchOnlyActions, color)}`
-      : `${accent(t.confirmRunningAnywayAction, color)}  ${muted(t.confirmCancelAction, color)}`;
-    const title = mode.probeFailed === true ? procLabel : t.confirmRunningTitle(procLabel);
-    return [
-      r,
-      `${branch}  ${warning(GLYPH.warn, color)} ${strong(title, color)} ${muted(t.confirmRunningHint, color)}`,
-      `${r}  ${actionLine}`,
-    ];
-  }
-
-  if (mode.kind === 'confirm-add-running') {
-    const procLabel = formatProcessSummary(mode.processes, t, mode.probeFailed);
-    const title = mode.probeFailed === true ? procLabel : t.confirmAddRunningTitle(procLabel);
-    return [
-      r,
-      `${branch}  ${warning(GLYPH.warn, color)} ${strong(title, color)} ${muted(t.confirmAddRunningHint, color)}`,
-      `${r}  ${accent(t.confirmAddRunningAnywayAction, color)}  ${muted(t.confirmCancelAction, color)}`,
-    ];
-  }
-
-  const spin = state.reducedMotion
-    ? accent(GLYPH.dot, color)
-    : accent(SPINNER_FRAMES[state.spinnerFrame % SPINNER_FRAMES.length] ?? '◐', color);
-  const backupNote =
-    mode.autoSavedAlias !== null
-      ? t.guidedAddAutoSaved(mode.autoSavedAlias)
-      : mode.previousLabel !== null
-        ? t.guidedAddBackedUp(mode.previousLabel)
-        : t.guidedAddReady;
-  const lines = [
-    r,
-    `${branch}  ${accent(`${GLYPH.brand} ${t.guidedAddTitle}`, color)} ${muted(t.guidedAddSubtitle, color)}`,
-    `${r}  ${muted(backupNote, color)}`,
-    `${r}  ${t.guidedAddStep1Prefix}${strong('agy', color)}${t.guidedAddStep1Mid}${strong('Antigravity App', color)}${t.guidedAddStep1Suffix}`,
-    `${r}  2. ${spin} ${t.guidedAddStep2}`,
-  ];
-  if (mode.statusHint !== null) {
-    lines.push(`${r}  ${warning(GLYPH.warn, color)} ${warning(mode.statusHint, color)}`);
-  }
-  return lines;
+interface TuiFrame {
+  readonly lines: string[];
+  readonly interactive: boolean;
 }
 
-function renderToast(toast: TuiToast | null, color: boolean): string[] {
-  if (toast === null) return [];
-  const r = rail(color);
-  const safeText = stripTerminalControlChars(toast.text);
-  if (toast.settled) {
-    return [r, `${r}  ${muted(`${GLYPH.dot} ${safeText}`, color)}`];
-  }
-  const badge =
-    toast.tone === 'ok'
-      ? success(GLYPH.ok, color)
-      : toast.tone === 'warn'
-        ? warning(GLYPH.warn, color)
-        : toast.tone === 'err'
-          ? danger(GLYPH.fail, color)
-          : accent(GLYPH.dot, color);
-  const body = toast.tone === 'err' ? danger(safeText, color) : safeText;
-  return [r, `${r}  ${badge} ${body}`];
-}
-
-function renderFooter(ctx: TuiRenderContext): string {
-  const { state, cols, color, t } = ctx;
-  const end = muted(GLYPH.railEnd, color);
-  const { mode, list } = state;
-
-  if (mode.kind === 'input') return `${end}  ${muted(t.footerInput, color)}`;
-  if (mode.kind === 'confirm-remove') {
-    return `${end}  ${danger(t.footerRemoveConfirm, color)}  ${muted(t.footerRemoveKeep, color)}`;
-  }
-  if (mode.kind === 'confirm-switch-unsaved') return `${end}  ${muted(t.footerUnsaved, color)}`;
-  if (mode.kind === 'confirm-switch-running') {
-    const hasApp = mode.processes.some((p) => p.kind === 'antigravity-app');
-    return `${end}  ${muted(hasApp ? t.footerRunningApp : t.footerRunningCli, color)}`;
-  }
-  if (mode.kind === 'confirm-add-running') return `${end}  ${muted(t.footerAddRunning, color)}`;
-  if (mode.kind === 'guided-add') return `${end}  ${muted(t.footerGuidedCancel(mode.previousLabel), color)}`;
-  if (mode.kind === 'working') return `${end}  ${muted(t.footerWorking, color)}`;
-
-  const hints: string[] = [];
-  if (list.accounts.length === 0) {
-    if (list.status.signedIn) hints.push(t.footerEmptySave);
-    if (state.canRefreshQuota === true) {
-      hints.push(state.quotaRefreshing === true ? t.footerCancelQuota : t.footerQuota);
-    }
-    hints.push(t.footerAdd, t.footerRefresh, t.footerQuit);
-    return `${end}  ${muted(hints.join('  '), color)}`;
-  }
-
-  const focused = list.accounts[state.cursor];
-  const isFocusedActive = focused !== undefined && focused.id === list.status.matchedAccount?.id;
-  const compact = cols < 78;
-
-  if (list.accounts.length > 1) hints.push(compact ? t.footerMoveCompact : t.footerMove);
-  if (!isFocusedActive) hints.push(t.footerSwitch);
-  else if (list.status.tokenDrifted) hints.push(t.footerSync);
-  if (list.status.signedIn && list.status.unsaved) hints.push(t.footerSave);
-  if (state.canRefreshQuota === true) {
-    hints.push(state.quotaRefreshing === true ? t.footerCancelQuota : t.footerQuota);
-  }
-  if (state.undoAlias !== null) hints.push(compact ? t.footerUndoCompact : t.footerUndo(state.undoAlias));
-  hints.push(t.footerAdd);
-  if (!compact) hints.push(t.footerRename, t.footerRemove);
-  hints.push(t.footerQuit);
-
-  return `${end}  ${muted(hints.join('  '), color)}`;
-}
-
-export function renderTuiFrame(state: TuiViewState, viewport: TuiViewport): string[] {
+export function layoutTuiFrame(state: TuiViewState, viewport: TuiViewport): TuiFrame {
   const cols = Math.max(36, viewport.columns);
   const { color } = viewport;
   const locale = viewport.locale ?? 'en';
@@ -454,21 +307,44 @@ export function renderTuiFrame(state: TuiViewState, viewport: TuiViewport): stri
   }
 
   const ctx: TuiRenderContext = { state, cols, color, locale, t };
-  const lines: string[] = [
-    ...headerLines,
-    r,
-    ...renderActiveStrip(ctx),
-    r,
-    ...renderAccountRows(ctx),
-    ...renderModeDrawer(ctx),
-    ...renderToast(state.toast, color),
-    r,
-    renderFooter(ctx),
-  ];
-
-  const clipped = lines.map((line) => clipAnsiLine(line, cols));
-  if (viewport.rows > 4 && clipped.length > viewport.rows) {
-    return clipped.slice(0, viewport.rows);
+  const drawer = renderDrawer(ctx);
+  const footer = renderFooter(ctx);
+  const { rows } = viewport;
+  const { mode, list } = state;
+  const modal = mode.kind !== 'idle';
+  const required = footer.length + (modal ? drawer.length : 2);
+  if (viewport.columns < 36 || rows < 6 || required > rows) {
+    return { lines: [clipAnsiLine(t.resize, viewport.columns)], interactive: false };
   }
-  return clipped;
+
+  const focus = 'target' in mode ? list.accounts.findIndex((a) => a.id === mode.target.id) : state.cursor;
+  const accounts = renderAccountRows(ctx, focus);
+  const active = renderActiveStrip(ctx);
+  const space = rows - footer.length;
+  const feedback = modal ? drawer : drawer.slice(0, Math.max(0, space - 2));
+  let remaining = space - feedback.length;
+  const keep = Math.min(remaining, accounts.length, 1);
+  const strip = active.slice(0, Math.min(active.length, remaining - keep));
+  remaining -= strip.length;
+  const header = remaining >= headerLines.length + keep ? headerLines : [];
+  remaining -= header.length;
+  const gaps = Math.min(Math.max(0, remaining - accounts.length), feedback.length > 0 ? 4 : 3);
+  const count = remaining - gaps;
+  const start = Math.max(0, Math.min(focus - Math.floor(count / 2), accounts.length - count));
+  const lines = [
+    ...header,
+    ...(gaps >= 3 ? [r] : []),
+    ...strip,
+    ...(gaps >= 2 ? [r] : []),
+    ...accounts.slice(start, start + count),
+    ...(gaps >= 1 && feedback.length > 0 ? [r] : []),
+    ...feedback,
+    ...(gaps >= 4 || (gaps >= 1 && feedback.length === 0) ? [r] : []),
+    ...footer,
+  ];
+  return { lines: lines.map((line) => clipAnsiLine(line, cols)), interactive: true };
+}
+
+export function renderTuiFrame(state: TuiViewState, viewport: TuiViewport): string[] {
+  return layoutTuiFrame(state, viewport).lines;
 }

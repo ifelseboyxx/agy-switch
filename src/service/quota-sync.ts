@@ -16,6 +16,21 @@ import type {
   RefreshQuotaResult,
 } from '../types.ts';
 
+export function doesQuotaMatchStatus(status: CurrentStatus, refreshed: RefreshQuotaResult): boolean {
+  if (!status.signedIn) return false;
+  if (refreshed.account !== null) {
+    return status.matchedAccount?.id === refreshed.account.id;
+  }
+  if (status.matchedAccount !== null) return false;
+  if (refreshed.tokenFingerprint !== undefined && status.credential?.tokenFingerprint !== refreshed.tokenFingerprint) {
+    return false;
+  }
+  if (refreshed.email !== null) {
+    return status.credential?.email === refreshed.email;
+  }
+  return status.credential?.email === null;
+}
+
 function parseIsoMs(iso: string | null | undefined): number | null {
   if (iso === null || iso === undefined) return null;
   const parsed = Date.parse(iso);

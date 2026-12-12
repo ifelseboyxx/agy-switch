@@ -152,6 +152,30 @@ if ([AgySwitchCredInterop]::CredDelete('${target}', 1, 0)) {
       return res.stdout.includes('DELETED');
     },
 
+    async deleteMany(service: string, accounts: readonly string[]): Promise<void> {
+      if (accounts.length === 0) return;
+      const targets = accounts.map((account) => `'${buildTargetName(service, account)}'`).join(',\n');
+      const script = wrapPowerShell(`
+$failed = $null
+foreach ($target in @(
+${targets}
+)) {
+  if (-not [AgySwitchCredInterop]::CredDelete($target, 1, 0)) {
+    $err = [System.Runtime.InteropServices.Marshal]::GetLastWin32Error()
+    if ($err -ne 1168) { $failed = $err }
+  }
+}
+
+if ($null -eq $failed) { Write-Output 'OK' } else { Write-Output "ERROR:$failed" }
+`);
+      const res = await execPs(script);
+      if (res.code !== 0 || res.stdout.trim() !== 'OK' || res.stderr.trim().length > 0) {
+        const errorCode = /^ERROR:(\d+)$/.exec(res.stdout.trim())?.[1];
+        const detail = errorCode === undefined ? `exit ${res.code}` : `Win32 error ${errorCode}`;
+        throw new Error(`Windows Credential Manager batch delete failed (${detail}).`);
+      }
+    },
+
     async checkHealth(): Promise<KeyringHealth> {
       try {
         const res = await runCommand(POWERSHELL_BIN, ['-NoProfile', '-NonInteractive', '-Command', 'Write-Output OK']);

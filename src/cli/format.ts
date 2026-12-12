@@ -12,6 +12,7 @@ import type {
   SwitchAccountResult,
 } from '../types.ts';
 import { getCliMessages } from './i18n-cli.ts';
+import { formatAppRestartReason } from './i18n.ts';
 import { renderDoctorLogoHeader, type TerminalLogoMode } from './logo.ts';
 import { formatQuotaCompactBadge, formatQuotaDetailLine } from './quota-format.ts';
 import {
@@ -185,8 +186,15 @@ export function formatSwitchResult(
   }
   if (result.appRestarted) {
     lines.push(muted(c.switchRestartedApp, style.color));
-  } else if (result.runningProcesses.length > 0) {
-    const kinds = [...new Set(result.runningProcesses.map((p) => p.kind))].join(', ');
+  } else if (result.appRestartReason !== undefined) {
+    lines.push(
+      `  ${warning(GLYPH.warn, style.color)} ${formatAppRestartReason(result.appRestartReason, result.runningProcesses, locale)}`,
+    );
+  }
+  const desktopHandled = result.appRestarted || result.appRestartReason !== undefined;
+  const remaining = result.runningProcesses.filter((p) => !desktopHandled || p.kind !== 'antigravity-app');
+  if (remaining.length > 0) {
+    const kinds = [...new Set(remaining.map((p) => p.kind))].join(', ');
     lines.push(`  ${warning(GLYPH.warn, style.color)} ${c.switchRunningProcs(kinds)}`);
   }
   return `${lines.join('\n')}\n`;

@@ -180,7 +180,7 @@ void describe('CLI language switching', () => {
       .split('\n')
       .find((line) => line.includes('use <目标>'));
     assert.ok(usageLine !== undefined);
-    const descStart = visibleLength(usageLine.slice(0, usageLine.indexOf('原子切换')));
+    const descStart = visibleLength(usageLine.slice(0, usageLine.indexOf('切换至已保存账号')));
     assert.equal(descStart, 37);
   });
 
