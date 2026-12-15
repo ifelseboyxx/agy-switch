@@ -141,7 +141,7 @@ npm install -g github:ifelseboyxx/agy-switch
 直接输入 `agy-switch` 即可进入**零闪烁交互面板**（默认英文界面，支持 `agy-switch --lang zh` 或 `-l zh` 切换中文界面；采用备选屏幕缓冲 + DEC 2026 同步帧绘制，退出时原样恢复终端历史、不刷屏不抖动；在支持的终端内原生渲染像素级 Logo——依次支持 Kitty 图形协议、iTerm2 内联图与 TrueColor 半块字符，窄窗自动折叠、自动适配深浅色主题，遵循 `NO_COLOR` 与 `REDUCED_MOTION=1`）：
 
 ```text
-┌  ◆ agy-switch v0.2.0  · 零网络请求 · 系统原生钥匙串
+┌  ◆ agy-switch v0.3.0  · 零网络请求 · 系统原生钥匙串
 │
 │  当前  ● work <al***@acme.example> · 已保存
 │  提示  ! agy CLI 运行中
