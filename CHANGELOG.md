@@ -6,6 +6,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Security
+
+- Helper programs (`security`, `secret-tool`, `powershell.exe`, `ps`, `osascript`, `antigravity`, `agy`) resolve from system directories first and then from absolute `PATH` entries only. Relative and empty `PATH` entries, such as `.`, are ignored, as are Windows entries that depend on the current drive (`\tools`, `D:tools`). A `SystemRoot` other than `<drive>:\Windows` falls back to `C:\Windows`, and `~/.local/bin` is searched for `agy` only when `HOME` is absolute.
+- `agy-switch doctor` lists the resolved helper paths and warns when `PATH` contains relative or empty entries.
+- `install.sh` and `install.ps1` refuse to overwrite or remove a file at the target path that is not an agy-switch install.
+- `pnpm validate` allows only reviewed Node.js built-in modules, rejects `eval`, `Function`, `WebSocket`, `process.binding` and `globalThis` access, fails on `dependencies`, `optionalDependencies`, `peerDependencies` or unparsable sources, and scans the built `dist/` files.
+- README and SECURITY.md describe what agy-switch protects against and what it does not, the trust level of each install channel, and the brief window during a macOS keychain write when the active login slot is empty.
+
+### Changed
+
+- The TUI masks email addresses (`al***@example.com`). Press `i` to show the selected account's full address, and `i` or Esc to hide it. Esc closes details first, then cancels a quota refresh, then quits. Messages after switching, saving or adding show only the alias. `list` and `current` still print full addresses.
+- The unsaved-login switch prompt no longer has a `d` key to discard the login and switch. To switch without saving, run `agy-switch use <alias> --discard-unsaved`.
+- An alias that is too long or contains unsupported characters shows an error in the prompt instead of being cut off or ignored. Enter stays disabled until the alias is valid.
+- Pressing Enter on the active account re-reads its credential status. The footer shows `[Enter] Refresh`.
+- TUI labels match gpt-switch: `[u] Switch back to <alias>`, `[Enter] Switch only` while the agy CLI is running, and `Working...`. Help mentions that `[g]` refreshes quota online, and `--json` never includes secrets.
+
 ## [v0.2.0] - 2026-12-12
 
 ### Highlights

@@ -17,9 +17,9 @@
 
 [账号安全边界](#账号安全边界) · [安装方式](#安装方式) · [界面预览](#界面预览) · [命令一览](#命令一览) · [配套工具](#配套工具) · [English](README.md)
 
-<img src="assets/preview.zh-CN.png" width="100%" alt="agy-switch 零闪烁终端交互面板：原生终端 Logo、运行进程提醒、多账号配额展示与一键撤销切换">
+<img src="assets/preview.zh-CN.png" width="100%" alt="agy-switch 零闪烁终端交互面板：原生终端 Logo、运行进程提醒、多账号配额展示、邮箱打码与一键切回">
 <br>
-<sub>零闪烁终端交互面板（<code>agy-switch</code>）：原生终端 Logo（Kitty / iTerm2 / TrueColor）、离线配额记忆与一键撤销切换</sub>
+<sub>零闪烁终端交互面板（<code>agy-switch</code>）：原生终端 Logo（Kitty / iTerm2 / TrueColor）、离线配额记忆、邮箱打码与一键切回</sub>
 
 </div>
 
@@ -41,7 +41,7 @@
 
 | 安全维度 | `agy-switch` | 常见反代 / OAuth 类切号工具 |
 | :--- | :--- | :--- |
-| **网络请求** | **`agy-switch` 自身彻底零网络**（CI 通过 AST 静态禁止 `http`/`https`/`net`/`fetch`；默认切号 100% 离线；手动刷新额度仅透传调用官方 `agy usage`） | 请求 Google OAuth 与私有 `cloudcode-pa` 接口 |
+| **网络请求** | **`agy-switch` 自身零网络**（CI 解析 `src/` 与发布产物 `dist/`，只放行审核过的 Node 内置模块，禁用 `fetch`、`WebSocket`、`eval`；默认切号 100% 离线；手动刷新额度仅透传调用官方 `agy usage`） | 请求 Google OAuth 与私有 `cloudcode-pa` 接口 |
 | **Google OAuth 密钥** | **零内置**——100% 走官方 `agy` CLI / Antigravity App 登录 | 硬编码或混淆内置 Google `client_id` / `client_secret` |
 | **API 反代 / 后台配额轮询 / 429 轮换** | **无**——只做纯净手动切号；仅被动读本地 `agy-hud` 快照 + 手动单号调用官方 `agy usage` | 后台多号轮询配额、本地代理转发、自动切号轮刷 |
 | **二进制补丁 / `state.vscdb` / 设备指纹** | **无**——绝不改二进制、不写 `state.vscdb`、不伪造 `machineId` | 打二进制补丁、注入 protobuf、伪造机器指纹 |
@@ -52,6 +52,15 @@
 | **第三方供应链依赖** | **0 运行时依赖**（单文件可审计产物 `dist/cli.mjs`） | 数十至上百个第三方 npm / Cargo / Electron 依赖 |
 
 请仅在自己的工作账号和个人账号之间手动切换，避免自动轮换账号刷取配额。
+
+### 不在防护范围内的情况
+
+- **以你的身份运行的恶意程序**：同一用户下的任何进程都能读取系统钥匙串和官方客户端的登录状态。零网络保证 `agy-switch` 不把会话发往任何地方，但挡不住本机攻击者。
+- **账号风控**：频繁切换是否触发 Google 风控由 Google 决定，零网络不影响这一点。
+- **辅助程序**：macOS 钥匙串固定使用 `/usr/bin/security`。其余辅助程序（`secret-tool`、`powershell.exe`、`ps`、`osascript`）先在系统目录查找，再查 `PATH` 中的绝对路径条目，相对路径和空条目一律忽略；Windows 上依赖当前盘符的 `\tools`、`D:tools` 这类条目也算相对路径。官方 `agy` CLI 按 `PATH` 顺序查找，`PATH` 靠前的目录如果不受你控制，仍可能放入假的 `agy`。`agy-switch doctor` 会列出每个辅助程序实际解析到的路径。
+- **磁盘上的元数据**：`accounts.json`（权限 `0600`）包含别名、邮箱、账号 ID、Token 指纹和额度快照。Windows 上权限位不生效，靠用户目录 ACL 保护。分享诊断信息前请先脱敏。
+
+完整的信任模型见 [SECURITY.md](SECURITY.md#local-trust-model)。
 
 > 如果工具检测到当前登录已变化，或已保存账号的备份缺失或不一致，操作会停止。先运行 `agy-switch current` 确认登录身份，再用 `agy-switch doctor` 查看受影响的别名。确认当前登录正确后，用 `agy-switch save` 更新备份。
 
@@ -71,6 +80,8 @@ pnpm validate
 ```
 
 ## 安装方式
+
+所有安装渠道都信任维护者的 GitHub 账号。Homebrew 在 formula 中锁定 release 的 SHA-256。安装脚本用同一 release 下的 `SHA256SUMS.txt` 校验产物，能发现下载损坏，防不了账号被盗。npm 包附带发布 workflow 生成的 provenance 证明。`curl ... | sh` 一键命令下载的安装脚本本身来自 `main` 分支。`--from-main` 不做校验和验证。需要锁定版本时，给 `install.sh` 传 `--version vX.Y.Z`，给 `install.ps1` 传 `-Version vX.Y.Z`。
 
 需要 **Node.js `^22.20.0 || >=24.0.0`**（macOS / Linux / Windows），以及使用统一认证层的 Google Antigravity（`agy` CLI、Antigravity App 2.0+ 或新版 IDE 扩展，系统钥匙串条目 `service: "gemini"`, `account: "antigravity"`）。Linux 环境需提前安装 `secret-tool`（Debian/Ubuntu: `libsecret-tools`，Fedora/Arch: `libsecret`）。
 
@@ -132,26 +143,29 @@ npm install -g github:ifelseboyxx/agy-switch
 ```text
 ┌  ◆ agy-switch v0.2.0  · 零网络请求 · 系统原生钥匙串
 │
-│  当前  ● work <alex.work@acme.example> · 已保存
+│  当前  ● work <al***@acme.example> · 已保存
 │  提示  ! agy CLI 运行中
 │  额度  Gemini 5h 32% (2h42m) · 7d 83% (6d21h)  |  Claude/GPT 100%  · 1分钟前
 │
-│    1 ● work      alex.work@acme.example   G 5h 32% · 7d 83%   4分钟前
-│ ›  2 ○ personal  alex.dev@example.com     G 5h 98% · 7d 95%   15小时前
-│    3 ○ lab       alex.lab@example.org     100% (已重置)       3天前
+│    1 ● work      al***@acme.example       G 5h 32% · 7d 83%   4分钟前
+│ ›  2 ○ personal  al***@example.com        G 5h 98% · 7d 95%   15小时前
+│    3 ○ lab       al***@example.org        100% (已重置)       3天前
 │
-│  ✓ 已切换 personal -> work <alex.work@acme.example> · 已同步 "personal"
+│  ✓ 已切换 personal -> work · 已同步 "personal"
 │
-└  [↑↓/1-9] 移动  [Enter] 切换  [g] 额度  [u] 撤销 -> personal  [a] 添加  [r] 重命名  [d] 删除  [q] 退出
+│  [↑↓/1-9] 移动  [Enter] 切换  [g] 额度  [u] 切回 personal  [a] 添加  [i] 详情  [r] 重命名
+└  [d] 删除  [q] 退出
 ```
 
 ### 把复杂留给工具，把简单留给用户
 
 - **渐进增强的安全额度展示**：默认离线，自动读取本机 `agy-hud` 新鲜快照（带防串号时间戳护栏）并将非敏感剩余比例与重置时间记入 `accounts.json`（0 Token），跨过重置窗口离线自动推算为 `100% (reset)`。若本机装有官方 `agy` CLI，面板内按 `[g]`（非阻塞异步、随时可 `Esc` 取消）或执行 `agy-switch quota` 即可通过官方 `agy usage --json` 刷新**当前活跃账号**实时额度；绝不后台轮询或遍历其他账号，纯桌面端环境自动隐藏无噪音。
 - **一键切回上个账号**：在任意终端输入 `agy-switch -`（如同 `cd -` / `git checkout -`），或在面板内按 `u` 切回上一个已保存的账号。重新打开面板或重命名账号后也能切回。
+- **默认打码**。面板中的邮箱显示为 `al***@example.com`。按 `i` 查看选中账号的完整邮箱，再按 `i` 或 Esc 收起。Esc 依次关闭详情、取消额度刷新、退出面板。`list` 和 `current` 命令输出完整邮箱。
 - **首次保存**。在官方 agy CLI 或 Antigravity App 登录后，回到已打开的面板按 `s`，核对别名后按 Enter 保存，无需手动刷新。
 - **添加账号**。按 `a` 备份当前登录并清空活跃槽，在另一个终端或 App 登录，再核对检测到的账号和别名。按 Esc 取消时，如果活跃槽仍为空，工具会尝试恢复原账号。如果已登录新账号，工具会保留新登录，并提示是否需要保存。
-- **确认切换**。先核对切换方向，例如 `personal -> work`。如果当前登录尚未保存，按 Enter 会先保存再切换。若 App 正在运行，按 Enter 会请求重启，按 `s` 则仅切换账号。
+- **确认切换**。先核对切换方向，例如 `personal -> work`。如果当前登录尚未保存，按 Enter 会先保存再切换；不保存直接切换请执行 `agy-switch use <别名> --discard-unsaved`。若 App 正在运行，按 Enter 会请求重启，按 `s` 则仅切换账号。在当前账号上按 Enter 会重新读取登录状态。
+- **别名输入**。别名过长或含不支持的字符时，提示框下方会直接显示错误，修正前按 Enter 不会提交。
 - **小窗口操作**。用方向键或数字键 `1-9` 选择账号，列表随光标滚动。删除备份需要按 `y` 确认，当前登录不受影响。窗口放不下完整确认内容时，请放大终端后继续，或按 Esc 取消。
 
 ### 日常上手 3 步

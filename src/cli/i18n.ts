@@ -136,6 +136,9 @@ export interface TuiMessages {
   readonly footerQuota: string;
   readonly footerAdd: string;
   readonly footerRefresh: string;
+  readonly footerDetails: string;
+  readonly footerHide: string;
+  readonly footerCheck: string;
   readonly footerQuit: string;
   readonly footerMove: string;
   readonly footerMoveCompact: string;
@@ -151,7 +154,7 @@ export interface TuiMessages {
   readonly promptAlias: string;
   readonly saveTitle: (email: string) => string;
   readonly detectedTitle: (email: string) => string;
-  readonly toastRefreshedKeyring: string;
+  readonly toastRefreshedStatus: string;
   readonly toastCancelledQuota: string;
   readonly toastNoActiveSessionQuota: string;
   readonly toastNoAgyCliQuota: string;
@@ -215,7 +218,7 @@ const EN_TUI: TuiMessages = {
   confirmRemoveTitle: (label) => `Remove "${label}" from OS keyring vault?`,
   confirmRemoveHint: 'Your active login will stay signed in.',
   confirmUnsavedTitle: 'Current login is unsaved.',
-  footerUnsaved: (alias) => `[Enter] Save as "${alias}" & switch  [d] Discard & switch  [Esc] Cancel`,
+  footerUnsaved: (alias) => `[Enter] Save as "${alias}" & switch  [Esc] Cancel`,
   confirmRunningTitle: (procLabel) => `${procLabel} is running`,
   confirmRunningHint: '(keeps old token until restarted)',
   confirmAddRunningHint: '(guided add clears the active keyring slot while waiting)',
@@ -231,24 +234,27 @@ const EN_TUI: TuiMessages = {
   footerRemoveConfirm: '[y] Remove',
   footerRemoveKeep: '[n / Esc] Keep',
   footerRunningApp: '[Enter] Switch & restart App  [s] Switch only  [Esc] Cancel',
-  footerRunningCli: '[Enter] Switch anyway  [Esc] Cancel',
+  footerRunningCli: '[Enter] Switch only  [Esc] Cancel',
   footerAddRunning: '[Enter] Continue add  [Esc] Cancel',
   footerGuidedCancel: (previousLabel) =>
     `[Esc] Cancel${previousLabel !== null ? ` & try to restore "${previousLabel}"` : ''}`,
-  footerWorking: 'Working safely inside OS keyring...',
+  footerWorking: 'Working...',
   footerEmptySave: '[Enter] Save',
   footerCancelQuota: '[Esc] Cancel quota',
   footerQuota: '[g] Quota',
   footerAdd: '[a] Add',
   footerRefresh: '[r] Refresh',
+  footerDetails: '[i] Details',
+  footerHide: '[i/Esc] Hide',
+  footerCheck: '[Enter] Refresh',
   footerQuit: '[q] Quit',
   footerMove: '[↑↓/1-9] Move',
   footerMoveCompact: '↑↓',
   footerSwitch: '[Enter] Switch',
   footerSync: '[Enter] Sync',
   footerSave: '[s] Save',
-  footerUndo: (alias) => `[u] Undo -> ${alias}`,
-  footerUndoCompact: '[u] Undo',
+  footerUndo: (alias) => `[u] Switch back to ${alias}`,
+  footerUndoCompact: '[u] Switch back',
   footerRename: '[r] Rename',
   footerRemove: '[d] Remove',
   renameTitle: (alias) => `Rename "${alias}"`,
@@ -256,7 +262,7 @@ const EN_TUI: TuiMessages = {
   promptAlias: 'Alias: ',
   saveTitle: (email) => `Save <${email}>`,
   detectedTitle: (email) => `3/3  Detected <${email}>`,
-  toastRefreshedKeyring: 'Refreshed OS keyring status.',
+  toastRefreshedStatus: 'Refreshed Antigravity credential status.',
   toastCancelledQuota: 'Cancelled quota refresh.',
   toastNoActiveSessionQuota: 'No active session in OS keyring. Sign in first before refreshing quota.',
   toastNoAgyCliQuota: 'Official "agy" CLI not found on PATH; live quota refresh requires agy CLI.',
@@ -335,7 +341,7 @@ const ZH_TUI: TuiMessages = {
   confirmRemoveTitle: (label) => `确认从系统钥匙串 Vault 删除 "${label}"？`,
   confirmRemoveHint: '只删除备份，当前登录不受影响。',
   confirmUnsavedTitle: '当前登录尚未保存。',
-  footerUnsaved: (alias) => `[Enter] 保存为 "${alias}" 并切换  [d] 放弃并切换  [Esc] 取消`,
+  footerUnsaved: (alias) => `[Enter] 保存为 "${alias}" 并切换  [Esc] 取消`,
   confirmRunningTitle: (procLabel) => `${procLabel} 正在运行`,
   confirmRunningHint: '（重启前仍沿用旧 Token）',
   confirmAddRunningHint: '（引导添加期间会暂时清空活跃钥匙串槽）',
@@ -351,23 +357,26 @@ const ZH_TUI: TuiMessages = {
   footerRemoveConfirm: '[y] 删除',
   footerRemoveKeep: '[n / Esc] 保留',
   footerRunningApp: '[Enter] 切换并重启 App  [s] 仅切换  [Esc] 取消',
-  footerRunningCli: '[Enter] 仍要切换  [Esc] 取消',
+  footerRunningCli: '[Enter] 仅切换  [Esc] 取消',
   footerAddRunning: '[Enter] 仍要继续  [Esc] 取消',
   footerGuidedCancel: (previousLabel) => `[Esc] 取消${previousLabel !== null ? `并尝试恢复 "${previousLabel}"` : ''}`,
-  footerWorking: '正在安全操作系统钥匙串...',
+  footerWorking: '处理中...',
   footerEmptySave: '[Enter] 保存',
   footerCancelQuota: '[Esc] 取消刷新',
   footerQuota: '[g] 额度',
   footerAdd: '[a] 添加',
   footerRefresh: '[r] 刷新',
+  footerDetails: '[i] 详情',
+  footerHide: '[i/Esc] 收起',
+  footerCheck: '[Enter] 刷新',
   footerQuit: '[q] 退出',
   footerMove: '[↑↓/1-9] 移动',
   footerMoveCompact: '↑↓',
   footerSwitch: '[Enter] 切换',
   footerSync: '[Enter] 同步',
   footerSave: '[s] 保存',
-  footerUndo: (alias) => `[u] 撤销 -> ${alias}`,
-  footerUndoCompact: '[u] 撤销',
+  footerUndo: (alias) => `[u] 切回 ${alias}`,
+  footerUndoCompact: '[u] 切回',
   footerRename: '[r] 重命名',
   footerRemove: '[d] 删除',
   renameTitle: (alias) => `重命名 "${alias}"`,
@@ -375,7 +384,7 @@ const ZH_TUI: TuiMessages = {
   promptAlias: '别名: ',
   saveTitle: (email) => `保存 <${email}>`,
   detectedTitle: (email) => `3/3  检测到新账号 <${email}>`,
-  toastRefreshedKeyring: '已刷新系统钥匙串状态。',
+  toastRefreshedStatus: '已刷新 Antigravity 凭据状态。',
   toastCancelledQuota: '已取消额度刷新。',
   toastNoActiveSessionQuota: '系统钥匙串中暂无活跃会话，请先登录后再查询额度。',
   toastNoAgyCliQuota: 'PATH 中未找到官方 "agy" CLI，实时刷新额度需要 agy CLI。',

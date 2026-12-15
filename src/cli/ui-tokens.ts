@@ -196,6 +196,15 @@ export function clipAnsiLine(line: string, maxCols: number): string {
   return hadAnsi ? `${out}\x1b[0m` : out;
 }
 
+export function maskEmail(email: string): string {
+  const safe = stripTerminalControlChars(email);
+  const at = safe.lastIndexOf('@');
+  if (at <= 0 || at === safe.length - 1) return '***';
+  const name = Array.from(safe.slice(0, at));
+  const prefix = name.slice(0, Math.min(2, name.length - 1)).join('');
+  return `${prefix}***${safe.slice(at)}`;
+}
+
 export function formatIdentity(alias: string, email: string | null): string {
   const safeAlias = stripTerminalControlChars(alias);
   if (email === null) return safeAlias;

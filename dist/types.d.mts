@@ -178,6 +178,10 @@ export interface RestartDesktopResult {
 	readonly restarted: boolean;
 	readonly reason: string;
 }
+export interface LinuxRelaunchResult {
+	readonly ok: boolean;
+	readonly error?: string;
+}
 export interface RestartDesktopOptions {
 	readonly platform?: NodeJS.Platform;
 	readonly runCommand?: CommandRunner;
@@ -185,6 +189,7 @@ export interface RestartDesktopOptions {
 	readonly detectProcesses?: (options?: {
 		readonly timeoutMs?: number;
 	}) => Promise<readonly RunningProcessInfo[]>;
+	readonly relaunchLinuxApp?: () => Promise<LinuxRelaunchResult>;
 }
 export interface SwitcherServiceDeps {
 	readonly keyring: KeyringBackend;

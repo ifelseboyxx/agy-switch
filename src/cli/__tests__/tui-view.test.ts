@@ -149,7 +149,7 @@ void describe('TUI view progressive disclosure & responsive rendering', () => {
     });
     const text = renderTuiFrame(state, { columns: 92, rows: 24, color: false }).join('\n');
     assert.equal(text.includes('Antigravity.app running'), true);
-    assert.equal(text.includes('[u] Undo -> personal'), true);
+    assert.equal(text.includes('[u] Switch back to personal'), true);
     assert.equal(text.includes('✓ active'), true);
     assert.equal(text.includes('[Enter] Switch'), false);
   });
@@ -162,7 +162,6 @@ void describe('TUI view progressive disclosure & responsive rendering', () => {
         target: makeAccount('personal', 'alice.dev@gmail.com', null),
         processes: [{ pid: 99, kind: 'antigravity-app', command: 'Antigravity' }],
         autoSaveUnsaved: false,
-        discardUnsaved: false,
       },
     });
     const lines = renderTuiFrame(state, { columns: 44, rows: 24, color: true });
@@ -251,7 +250,7 @@ void describe('TUI view progressive disclosure & responsive rendering', () => {
     assert.equal(zhWide.includes('[↑↓/1-9] 移动'), true);
     assert.equal(zhWide.includes('[Enter] 切换'), true);
     assert.equal(zhWide.includes('[g] 额度'), true);
-    assert.equal(zhWide.includes('[u] 撤销 -> personal'), true);
+    assert.equal(zhWide.includes('[u] 切回 personal'), true);
     assert.equal(zhWide.includes('[q] 退出'), true);
   });
 
@@ -278,7 +277,6 @@ void describe('TUI view progressive disclosure & responsive rendering', () => {
           target: personal,
           processes: [{ pid: 99, kind: 'antigravity-app', command: 'Antigravity' }],
           autoSaveUnsaved: false,
-          discardUnsaved: false,
         },
       }),
       { columns: 44, rows: 24, color: true, locale: 'zh' },

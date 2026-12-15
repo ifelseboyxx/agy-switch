@@ -12,6 +12,7 @@ import { getTuiMessages } from './i18n.ts';
 import { detectTerminalLogoMode } from './logo.ts';
 import { MOTION_TIMING, createTerminalSurface, isReducedMotion } from './motion.ts';
 import { createTuiActions } from './tui-actions.ts';
+import { handleModalKey } from './tui-modal.ts';
 import { getTuiLogoPlacement, layoutTuiFrame } from './tui-view.ts';
 import type { TuiMode, TuiToast, TuiViewState, TuiViewport } from './tui-view.ts';
 import { GLYPH, success } from './ui-tokens.ts';
@@ -46,6 +47,7 @@ export async function runInteractiveTui(service: AccountSwitcherService, io: Tui
   let activePreparedAdd: PreparedAddSession | null = null;
   let quotaRefreshing = false;
   let liveSessionQuota: AccountQuotaSnapshot | null = null;
+  let details = false;
   const officialCliAvailable = service.isOfficialQuotaCliAvailable();
   let closed = false;
   let busy = false;
@@ -111,6 +113,7 @@ export async function runInteractiveTui(service: AccountSwitcherService, io: Tui
       quotaRefreshing,
       canRefreshQuota: officialCliAvailable && list.status.signedIn,
       liveSessionQuota,
+      details,
     };
     const columns = typeof io.stdout.columns === 'number' && io.stdout.columns > 0 ? io.stdout.columns : 80;
     const rows = typeof io.stdout.rows === 'number' && io.stdout.rows > 0 ? io.stdout.rows : 24;
@@ -261,96 +264,9 @@ export async function runInteractiveTui(service: AccountSwitcherService, io: Tui
       draw();
     };
 
-    const handleModalKey = async (key: string): Promise<boolean> => {
-      if (mode.kind === 'guided-add') {
-        if (key === '\u001b' || key === 'q' || key === 'Q') await actions.cancelGuidedAdd();
-        return true;
-      }
-      if (mode.kind === 'input') {
-        if (key === '\u001b') {
-          if (mode.purpose === 'add-alias') {
-            await actions.cancelGuidedAdd();
-          } else {
-            mode = { kind: 'idle' };
-            draw();
-          }
-        } else if (key === '\r' || key === '\n') {
-          await actions.submitInput();
-        } else if (key === '\u007f' || key === '\b') {
-          mode = { ...mode, value: mode.value.slice(0, -1) };
-          draw();
-        } else if (key === '\u0015') {
-          mode = { ...mode, value: '' };
-          draw();
-        } else if (/^[\x20-\x7e]+$/.test(key)) {
-          mode = { ...mode, value: (mode.value + key).slice(0, 64) };
-          draw();
-        }
-        return true;
-      }
-      if (mode.kind === 'confirm-remove') {
-        if (key === 'y' || key === 'Y') {
-          await actions.executeRemove(mode.target);
-        } else if (key === 'n' || key === 'N' || key === 'd' || key === 'D' || key === '\u001b') {
-          mode = { kind: 'idle' };
-          draw();
-        }
-        return true;
-      }
-      if (mode.kind === 'confirm-switch-unsaved') {
-        if (key === '\u001b' || key === 'n' || key === 'N') {
-          setModeState({ kind: 'idle' });
-          draw();
-          return true;
-        }
-        const { target, expectedActiveFingerprint } = mode;
-        if (key === '\r' || key === '\n' || key === 's' || key === 'S') {
-          await actions.confirmSwitchUnsaved(target, {
-            autoSaveUnsaved: true,
-            discardUnsaved: false,
-            expectedActiveFingerprint,
-          });
-        } else if (key === 'd' || key === 'D') {
-          await actions.confirmSwitchUnsaved(target, {
-            autoSaveUnsaved: false,
-            discardUnsaved: true,
-            expectedActiveFingerprint,
-          });
-        }
-        return true;
-      }
-      if (mode.kind === 'confirm-switch-running') {
-        if (key === '\u001b' || key === 'n' || key === 'N') {
-          setModeState({ kind: 'idle' });
-          draw();
-          return true;
-        }
-        const { target, processes, autoSaveUnsaved, discardUnsaved, expectedActiveFingerprint } = mode;
-        const hasApp = processes.some((p) => p.kind === 'antigravity-app');
-        const enter = key === '\r' || key === '\n';
-        if (enter || key === 's' || key === 'S') {
-          await actions.executeSwitch(target, {
-            force: true,
-            autoSaveUnsaved,
-            discardUnsaved,
-            expectedActiveFingerprint,
-            restartApp: enter && hasApp,
-          });
-        }
-        return true;
-      }
-      if (mode.kind === 'confirm-add-running') {
-        if (key === '\u001b' || key === 'n' || key === 'N') {
-          setModeState({ kind: 'idle' });
-          draw();
-          return true;
-        }
-        if (key === '\r' || key === '\n') {
-          await actions.startGuidedAdd({ force: true });
-        }
-        return true;
-      }
-      return false;
+    const update = (next: TuiMode): void => {
+      setModeState(next);
+      draw();
     };
 
     const handleKey = async (key: string): Promise<void> => {
@@ -367,8 +283,19 @@ export async function runInteractiveTui(service: AccountSwitcherService, io: Tui
       }
       if (busy) return;
       if (!interactive && key !== '\u001b' && !(mode.kind === 'idle' && key.toLowerCase() === 'q')) return;
-      if (mode.kind !== 'idle' && (await handleModalKey(key))) return;
+      if (mode.kind !== 'idle') {
+        await handleModalKey(mode, key, actions, update, locale);
+        return;
+      }
 
+      // Esc unwinds one layer at a time: details, then an in-flight quota refresh, then quit.
+      if (key === 'i' || key === 'I' || (key === '\u001b' && details)) {
+        details = key !== '\u001b' && !details;
+        clearToastTimer();
+        toast = null;
+        draw();
+        return;
+      }
       if (key === '\u001b' && quotaRefreshing) {
         actions.cancelQuotaRefresh(true);
         return;
@@ -432,7 +359,7 @@ export async function runInteractiveTui(service: AccountSwitcherService, io: Tui
       if (key === 'r' || key === 'R') {
         if (list.accounts.length === 0) {
           await refreshState();
-          setToast('info', t.toastRefreshedKeyring);
+          setToast('info', t.toastRefreshedStatus);
           return;
         }
         const target = list.accounts[cursor];

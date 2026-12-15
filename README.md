@@ -15,11 +15,11 @@ Switch between your own `agy` CLI, Antigravity App 2.0+, and IDE accounts in one
 ![Platform: macOS · Linux · Windows](https://img.shields.io/badge/platform-macOS%20%C2%B7%20Linux%20%C2%B7%20Windows-lightgrey.svg)
 ![Node ^22.20 || >=24](https://img.shields.io/badge/node-%5E22.20%20%7C%7C%20%3E%3D24-brightgreen.svg)
 
-[Account Safety](#account-safety) · [Install](#install) · [What you see](#what-you-see) · [Commands](#commands) · [Companion](#companion-tool) · [简体中文](README.zh-CN.md)
+[Security Boundaries](#security-boundaries) · [Install](#install) · [What you see](#what-you-see) · [Commands](#commands) · [Companion](#companion-tool) · [简体中文](README.zh-CN.md)
 
 <img src="assets/preview.png" width="100%" alt="agy-switch zero-flicker interactive TUI with native terminal logo, running-process notice, per-account quota visibility, and one-keystroke account switching">
 <br>
-<sub>Zero-flicker interactive TUI (<code>agy-switch</code>) with native terminal logo (Kitty / iTerm2 / TrueColor), offline quota memory, and instant undo</sub>
+<sub>Zero-flicker interactive TUI (<code>agy-switch</code>) with native terminal logo (Kitty / iTerm2 / TrueColor), offline quota memory, masked emails, and one-key switch back</sub>
 
 </div>
 
@@ -29,7 +29,7 @@ Work and personal accounts share a single OS keyring entry. Signing out and open
 
 Sign in through the official `agy` CLI or Antigravity App. `agy-switch` saves each session in your OS keyring. When you switch, it checks the outgoing backup, writes the selected credential, and reads it back to verify the result.
 
-## Account Safety
+## Security Boundaries
 
 Account switching happens locally. Manual quota refresh runs `agy usage`, which lets the official client contact the service.
 
@@ -41,7 +41,7 @@ Account switching happens locally. Manual quota refresh runs `agy usage`, which 
 
 | Security Dimension | `agy-switch` | Typical Proxy / OAuth Switchers |
 | :--- | :--- | :--- |
-| **Network requests** | **Zero in `agy-switch`** (`http`/`https`/`net`/`fetch` statically banned in CI; default switching is 100% offline; manual quota refresh delegates solely to official `agy usage`) | Calls Google OAuth & private `cloudcode-pa` APIs |
+| **Network requests** | **Zero in `agy-switch`** (CI parses `src/` and the shipped `dist/` and allows only reviewed Node builtins; `fetch`, `WebSocket` and `eval` are banned; default switching is 100% offline; manual quota refresh delegates solely to official `agy usage`) | Calls Google OAuth & private `cloudcode-pa` APIs |
 | **Google OAuth credentials** | **None** — 100% official `agy` CLI / Antigravity App sign-in | Hardcodes or obfuscates Google `client_id` / `client_secret` |
 | **API proxy / background quota polling / auto-rotation** | **None** — pure manual switching only; passive local `agy-hud` cache + explicit single-account `agy usage` | Background polling across accounts, local proxy, 429 auto-rotation |
 | **Binary patching / `state.vscdb` / `machineId` spoofing** | **None** — never modifies binaries, SQLite DBs, or device IDs | Patches binaries, injects protobuf into `state.vscdb`, spoofs IDs |
@@ -52,6 +52,15 @@ Account switching happens locally. Manual quota refresh runs `agy usage`, which 
 | **Supply chain** | **0 third-party runtime dependencies** (single auditable `dist/cli.mjs`) | Dozens of transitive npm/Cargo/Electron packages |
 
 Use the switcher for your own work and personal accounts. Avoid automated quota rotation or other abuse.
+
+### What it does not protect against
+
+- **Malware running as you.** Any process under your user account can read the OS keyring and the official client's auth state. Zero network keeps `agy-switch` from sending your session anywhere. It does not stop a local attacker.
+- **Account policy.** Whether Google flags an account for frequent switching is Google's decision. Zero network does not change it.
+- **Helper programs.** On macOS, keyring access uses `/usr/bin/security`. Other helpers (`secret-tool`, `powershell.exe`, `ps`, `osascript`) are looked up in system directories first, then in absolute `PATH` entries. Relative and empty `PATH` entries are ignored, and so are Windows entries like `\tools` or `D:tools` that depend on the current drive. The official `agy` CLI is taken from `PATH` order, so a directory you do not control early in `PATH` can still supply a fake `agy`. `agy-switch doctor` prints the resolved path of each helper.
+- **Metadata on disk.** `accounts.json` (mode `0600`) holds aliases, email addresses, account IDs, token fingerprints and quota snapshots. On Windows the mode bits have no effect, and the file is protected by your user profile ACL. Redact it before you share diagnostics.
+
+[SECURITY.md](SECURITY.md#local-trust-model) lists the trust model in full.
 
 > If the active login changes or a saved backup is missing or inconsistent, the operation stops. Use `agy-switch current` to check the active identity and `agy-switch doctor` to find affected aliases. Once you confirm the correct account is active, run `agy-switch save` to update its backup.
 
@@ -71,6 +80,8 @@ pnpm validate
 ```
 
 ## Install
+
+Every channel trusts the maintainer's GitHub account. Homebrew pins the release SHA-256 in its formula. The install scripts check the release asset against `SHA256SUMS.txt`, which is published next to it, so the check catches a corrupted download but not a compromised account. npm releases carry a provenance attestation from the release workflow. The `curl ... | sh` one-liner downloads the installer script itself from `main`. `--from-main` skips checksum verification. To pin a version, pass `--version vX.Y.Z` to `install.sh` or `-Version vX.Y.Z` to `install.ps1`.
 
 Requires **Node.js `^22.20.0 || >=24.0.0`** on macOS, Linux, or Windows, and Google Antigravity unified auth (`agy` CLI, Antigravity App 2.0+, or modern IDE extensions using OS keyring `service: "gemini"`, `account: "antigravity"`). Linux requires `secret-tool` (`libsecret-tools` on Debian/Ubuntu, `libsecret` on Fedora/Arch).
 
@@ -132,26 +143,29 @@ Run `agy-switch` with no arguments to open the **zero-flicker interactive TUI** 
 ```text
 ┌  ◆ agy-switch v0.2.0  ·  Zero-Network · OS Keyring
 │
-│  Active  ● work <alex.work@acme.example> · vaulted
+│  Active  ● work <al***@acme.example> · vaulted
 │  Notice  ! agy CLI running
 │  Quota   Gemini 5h 32% (2h42m) · 7d 83% (6d21h)  |  Claude/GPT 100%  · 1m ago
 │
-│    1 ● work      alex.work@acme.example   G 5h 32% · 7d 83%    4m ago
-│ ›  2 ○ personal  alex.dev@example.com     G 5h 98% · 7d 95%    15h ago
-│    3 ○ lab       alex.lab@example.org     100% (reset)         3d ago
+│    1 ● work      al***@acme.example       G 5h 32% · 7d 83%    4m ago
+│ ›  2 ○ personal  al***@example.com        G 5h 98% · 7d 95%    15h ago
+│    3 ○ lab       al***@example.org        100% (reset)         3d ago
 │
-│  ✓ Switched personal -> work <alex.work@acme.example> · synced "personal"
+│  ✓ Switched personal -> work · synced "personal"
 │
-└  [↑↓/1-9] Move  [Enter] Switch  [g] Quota  [u] Undo -> personal  [a] Add  [r] Rename  [d] Remove  [q] Quit
+│  [↑↓/1-9] Move  [Enter] Switch  [g] Quota  [u] Switch back to personal  [a] Add  [i] Details
+└  [r] Rename  [d] Remove  [q] Quit
 ```
 
 ### Designed to keep complexity hidden
 
 - **Safe progressive quota visibility**: Automatically reads fresh local `agy-hud` snapshots offline (filtered by session timestamps) and remembers per-account remaining ratios + reset timestamps in `accounts.json` (0 tokens) with automatic offline reset calculation (`100% (reset)`). When official `agy` CLI is installed, press `[g]` in the TUI (non-blocking, cancellable via `Esc`) or run `agy-switch quota` to refresh the **currently active** account via official `agy usage --json` — never background-polls or cycles other accounts, and stays cleanly hidden on Desktop-only setups.
 - **One-keystroke flip-back**: Run `agy-switch -` from any shell (just like `cd -` / `git checkout -`) or press `u` in the TUI to return to the previous saved account, even after reopening the TUI or renaming the account.
+- **Masked by default**. The TUI shows email addresses as `al***@example.com`. Press `i` to show the selected account's full address, and `i` or Esc to hide it. Esc closes details first, then cancels a quota refresh, then quits. `list` and `current` print full addresses.
 - **First sign-in**. After signing in through the official agy CLI or Antigravity App, press `s` in the open TUI. Check the suggested alias and press Enter to save. No manual refresh is needed.
 - **Guided sign-in**. Press `a` to back up the current login and clear the active slot. Sign in using another terminal or the App, then confirm the detected account and alias. Press Esc to cancel. If the slot is empty, the tool tries to restore the previous account. If you already signed in, it keeps that login and tells you whether to save it.
-- **Switch confirmation**. Check the source and destination, for example `personal -> work`. Enter saves an unsaved login before switching. If the App is running, Enter requests a restart and `s` switches without restarting.
+- **Switch confirmation**. Check the source and destination, for example `personal -> work`. Enter saves an unsaved login before switching. To switch without saving it, run `agy-switch use <alias> --discard-unsaved`. If the App is running, Enter requests a restart and `s` switches without restarting. Enter on the active account re-reads its status.
+- **Alias input**. An alias that is too long or contains unsupported characters shows an error under the prompt, and Enter stays disabled until you fix it.
 - **Small terminals**. The list scrolls to the selected account. Removing a backup requires `y` and leaves the active login intact. If the confirmation cannot fit, enlarge the terminal to continue or press Esc to cancel.
 
 ### Quick Start
