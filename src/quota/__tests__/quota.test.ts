@@ -227,6 +227,18 @@ void describe('official agy usage --json parser & binary discovery', () => {
       const env: NodeJS.ProcessEnv = { PATH: dir, HOME: dir, USERPROFILE: dir };
       assert.equal(findOfficialAgyBinary(env), fakeBin);
       assert.equal(findOfficialAgyBinary({ PATH: '', HOME: path.join(dir, 'empty-home') }), null);
+      const relativeDir = path.relative(process.cwd(), dir);
+      // Across Windows drives path.relative returns an absolute path, so there is no relative entry to test.
+      if (!path.isAbsolute(relativeDir)) {
+        assert.equal(findOfficialAgyBinary({ PATH: relativeDir, HOME: path.join(dir, 'empty-home') }), null);
+      }
+      if (process.platform !== 'win32') {
+        const home = path.join(dir, 'home');
+        fs.mkdirSync(path.join(home, '.local', 'bin'), { recursive: true });
+        fs.copyFileSync(fakeBin, path.join(home, '.local', 'bin', 'agy'));
+        assert.equal(findOfficialAgyBinary({ PATH: '', HOME: home }), path.join(home, '.local', 'bin', 'agy'));
+        assert.equal(findOfficialAgyBinary({ PATH: '', HOME: path.relative(process.cwd(), home) }), null);
+      }
 
       let invokedArgs: readonly string[] = [];
       const fetched = await fetchActiveQuotaViaOfficialCli({
@@ -304,78 +316,83 @@ void describe('official agy usage --json parser & binary discovery', () => {
     }
   });
 
-  void it('invokes Windows .cmd shims safely via cmd.exe verbatim args and rejects unsafe batch paths', async () => {
-    const dir = makeTmpDir();
-    try {
-      const cmdShim = path.join(dir, 'agy.cmd');
-      fs.writeFileSync(cmdShim, '@echo off\r\n', 'utf8');
-      const env: NodeJS.ProcessEnv = { PATH: dir, ComSpec: 'C:\\Windows\\System32\\cmd.exe' };
+  // Needs real Windows paths: a POSIX temp dir is root-relative on win32 and is rightly not a trusted PATH entry.
+  void it(
+    'invokes Windows .cmd shims safely via cmd.exe verbatim args and rejects unsafe batch paths',
+    { skip: process.platform !== 'win32' },
+    async () => {
+      const dir = makeTmpDir();
+      try {
+        const cmdShim = path.join(dir, 'agy.cmd');
+        fs.writeFileSync(cmdShim, '@echo off\r\n', 'utf8');
+        const env: NodeJS.ProcessEnv = { PATH: dir, ComSpec: 'C:\\Windows\\System32\\cmd.exe' };
 
-      let calledCmd = '';
-      let calledArgs: readonly string[] = [];
-      let verbatimFlag: boolean | undefined;
-      const fetched = await fetchActiveQuotaViaOfficialCli({
-        env,
-        platform: 'win32',
-        runCommand: (cmd, args, opts) => {
-          calledCmd = cmd;
-          calledArgs = args;
-          verbatimFlag = opts?.windowsVerbatimArguments;
-          return Promise.resolve({
-            code: 0,
-            stdout: JSON.stringify({
-              status: 'SUCCESS',
-              command: {
-                name: 'usage',
-                data: {
-                  groups: [{ name: 'Gemini', buckets: [{ id: 'gemini-5h', remaining_fraction: 0.8 }] }],
+        let calledCmd = '';
+        let calledArgs: readonly string[] = [];
+        let verbatimFlag: boolean | undefined;
+        const fetched = await fetchActiveQuotaViaOfficialCli({
+          env,
+          platform: 'win32',
+          runCommand: (cmd, args, opts) => {
+            calledCmd = cmd;
+            calledArgs = args;
+            verbatimFlag = opts?.windowsVerbatimArguments;
+            return Promise.resolve({
+              code: 0,
+              stdout: JSON.stringify({
+                status: 'SUCCESS',
+                command: {
+                  name: 'usage',
+                  data: {
+                    groups: [{ name: 'Gemini', buckets: [{ id: 'gemini-5h', remaining_fraction: 0.8 }] }],
+                  },
                 },
-              },
-            }),
-            stderr: '',
-          });
-        },
-      });
-      assert.equal(calledCmd, 'C:\\Windows\\System32\\cmd.exe');
-      assert.deepEqual(calledArgs, ['/d', '/s', '/c', `""${cmdShim}" usage --json"`]);
-      assert.equal(verbatimFlag, true);
-      assert.equal(fetched.buckets[0]?.remainingFraction, 0.8);
+              }),
+              stderr: '',
+            });
+          },
+        });
+        assert.equal(calledCmd, 'C:\\Windows\\System32\\cmd.exe');
+        assert.deepEqual(calledArgs, ['/d', '/s', '/c', `""${cmdShim}" usage --json"`]);
+        assert.equal(verbatimFlag, true);
+        assert.equal(fetched.buckets[0]?.remainingFraction, 0.8);
 
-      // Untrusted ComSpec falls back to cmd.exe.
-      await fetchActiveQuotaViaOfficialCli({
-        env: { PATH: dir, ComSpec: 'C:\\evil\\not-cmd.exe' },
-        platform: 'win32',
-        runCommand: (cmd) => {
-          calledCmd = cmd;
-          return Promise.resolve({
-            code: 0,
-            stdout: JSON.stringify({
-              status: 'SUCCESS',
-              command: {
-                name: 'usage',
-                data: { groups: [{ name: 'Gemini', buckets: [{ id: 'gemini-5h', remaining_fraction: 0.5 }] }] },
-              },
-            }),
-            stderr: '',
-          });
-        },
-      });
-      assert.equal(calledCmd, 'cmd.exe');
+        // Untrusted ComSpec falls back to cmd.exe.
+        await fetchActiveQuotaViaOfficialCli({
+          env: { PATH: dir, ComSpec: 'C:\\evil\\not-cmd.exe' },
+          platform: 'win32',
+          runCommand: (cmd) => {
+            calledCmd = cmd;
+            return Promise.resolve({
+              code: 0,
+              stdout: JSON.stringify({
+                status: 'SUCCESS',
+                command: {
+                  name: 'usage',
+                  data: { groups: [{ name: 'Gemini', buckets: [{ id: 'gemini-5h', remaining_fraction: 0.5 }] }] },
+                },
+              }),
+              stderr: '',
+            });
+          },
+        });
+        assert.equal(calledCmd, 'cmd.exe');
 
-      const unsafeDir = path.join(dir, 'bad&dir');
-      fs.mkdirSync(unsafeDir);
-      fs.writeFileSync(path.join(unsafeDir, 'agy.cmd'), '@echo off\r\n', 'utf8');
-      await assert.rejects(
-        () =>
-          fetchActiveQuotaViaOfficialCli({
-            env: { PATH: unsafeDir, ComSpec: 'cmd.exe' },
-            platform: 'win32',
-            runCommand: () => Promise.resolve({ code: 0, stdout: '', stderr: '' }),
-          }),
-        /unsafe Windows batch path/i,
-      );
-    } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
-    }
-  });
+        const unsafeDir = path.join(dir, 'bad&dir');
+        fs.mkdirSync(unsafeDir);
+        fs.writeFileSync(path.join(unsafeDir, 'agy.cmd'), '@echo off\r\n', 'utf8');
+        await assert.rejects(
+          () =>
+            fetchActiveQuotaViaOfficialCli({
+              env: { PATH: unsafeDir, ComSpec: 'cmd.exe' },
+              platform: 'win32',
+              runCommand: () => Promise.resolve({ code: 0, stdout: '', stderr: '' }),
+            }),
+          /unsafe Windows batch path/i,
+        );
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
 });

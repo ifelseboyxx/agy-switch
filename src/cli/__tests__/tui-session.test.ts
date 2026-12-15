@@ -101,7 +101,7 @@ void it('discards live quota on external sign-in for an unsaved account', () =>
     assert.match(await press('g'), /42%/);
     await signIn('bob');
     const frame = await press('r');
-    assert.match(frame, /bob@example.com/);
+    assert.match(frame, /bo\*\*\*@example\.com/);
     assert.doesNotMatch(frame, /42%/);
   }));
 
@@ -135,7 +135,7 @@ void it('discards quota results when the login changes before rendering the upda
       return result;
     };
     const frame = await press('g');
-    assert.match(frame, /bob@example.com/);
+    assert.match(frame, /bo\*\*\*@example\.com/);
     assert.match(frame, /Active account changed/);
     assert.doesNotMatch(frame, /42%/);
   }));
@@ -147,27 +147,71 @@ void it('undo uses the saved previous account across TUI sessions and alias chan
     await signIn('bob');
     await service.saveCurrentAccount({ alias: 'personal' });
     await service.switchAccount('work');
-    assert.match(await start(), /Undo -> personal/);
+    assert.match(await start(), /Switch back to personal/);
     await service.renameAccount('personal', 'renamed');
     await press('u');
     assert.equal((await service.getCurrentStatus()).credential?.email, 'bob@example.com');
   }));
 
-void it('binds the unsaved-session discard confirmation to the displayed account', () =>
+void it('binds the unsaved-session save confirmation to the displayed account', () =>
   withSession(async ({ signIn, service, start, press }) => {
     await signIn('work');
     await service.saveCurrentAccount({ alias: 'work' });
     await signIn('alice');
     await start();
-    assert.match(await press('\r'), /alice@example.com/);
-    await press('d');
+    const prompt = await press('\r');
+    assert.match(prompt, /alice@example.com/);
+    assert.doesNotMatch(prompt, /\[d\]/);
+    await press('\r');
     assert.equal((await service.getCurrentStatus()).credential?.email, 'work@example.com');
-    await signIn('alice');
-    await press('g');
-    assert.match(await press('\r'), /alice@example.com/);
     await signIn('bob');
-    assert.match(await press('d'), /bob@example.com/);
-    assert.equal((await service.getCurrentStatus()).credential?.email, 'bob@example.com');
+    assert.match(await press('\r'), /Refreshed Antigravity credential status/);
+    assert.match(await press('\r'), /bob@example.com/);
+    await signIn('carol');
+    assert.match(await press('\r'), /Active session changed/);
+    assert.equal((await service.getCurrentStatus()).credential?.email, 'carol@example.com');
+    assert.deepEqual(
+      (await service.listAccounts()).accounts.map((a) => a.alias),
+      ['work', 'alice'],
+    );
+  }));
+
+void it('masks emails until details open, and Esc closes details before quitting', () =>
+  withSession(async ({ signIn, service, start, press }) => {
+    await signIn('alice');
+    await service.saveCurrentAccount({ alias: 'work' });
+    const initial = await start();
+    assert.match(initial, /al\*\*\*@example\.com/);
+    assert.doesNotMatch(initial, /alice@example\.com/);
+    assert.match(initial, /\[i\] Details/);
+    const opened = await press('i');
+    assert.match(opened, /work <alice@example\.com>/);
+    assert.match(opened, /\[i\/Esc\] Hide/);
+    const closed = await press('\u001b');
+    assert.doesNotMatch(closed, /alice@example\.com/);
+    assert.match(closed, /\[i\] Details/);
+  }));
+
+void it('refreshes status when Enter is pressed on the active account', () =>
+  withSession(async ({ signIn, service, start, press }) => {
+    await signIn('alice');
+    await service.saveCurrentAccount({ alias: 'work' });
+    assert.match(await start(), /\[Enter\] Refresh/);
+    assert.match(await press('\r'), /Refreshed Antigravity credential status/);
+  }));
+
+void it('shows alias errors in place instead of truncating or dropping input', () =>
+  withSession(async ({ signIn, service, start, press }) => {
+    await signIn('alice');
+    await start();
+    await press('s');
+    assert.doesNotMatch(await press('x'.repeat(64)), /64/);
+    const tooLong = await press('y');
+    assert.match(tooLong, /up to 64 characters/);
+    await press('\r');
+    assert.equal((await service.listAccounts()).accounts.length, 0);
+    assert.doesNotMatch(await press('\u007f'), /up to 64 characters/);
+    assert.match(await press('\u00e9'), /letters A-Z/);
   }));
 
 void it('rejects a different login while entering an alias after detection', () =>
@@ -182,7 +226,7 @@ void it('rejects a different login while entering an alias after detection', () 
     await signIn('alice');
     assert.match(await nextFrame(), /Detected <alice@example.com>/);
     await signIn('bob');
-    assert.match(await press('\r'), /bob@example.com/);
+    assert.match(await press('\r'), /Active session changed/);
     assert.deepEqual(
       (await service.listAccounts()).accounts.map((a) => a.alias),
       ['work'],
@@ -230,7 +274,7 @@ for (const action of ['switch', 'add'] as const) {
       await signIn('other');
       const result = await press('\r');
       assert.equal((await service.getCurrentStatus()).matchedAccount?.alias, 'other');
-      assert.match(result, /other@example.com/);
+      assert.match(result, /ot\*\*\*@example\.com/);
     }));
 }
 
@@ -310,7 +354,7 @@ void it('distinguishes restoring a backup from keeping a detected login on cance
     await signIn('other');
     const detected = await nextFrame();
     assert.match(detected, /3\/3.*Detected <other@example.com>/);
-    assert.match(detected, /Active.*other@example.com/);
+    assert.match(detected, /Active.*ot\*\*\*@example\.com/);
     assert.doesNotMatch(detected, /Not signed in|›.*first/);
     const cancelled = await press('\u001b');
     assert.match(cancelled, /kept.*\[s\]/i);

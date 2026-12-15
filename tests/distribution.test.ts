@@ -83,6 +83,9 @@ void describe('distribution artifacts', () => {
     const stagedVerIdx = ps1.indexOf('node $Staged --version');
     const setEnvIdx = ps1.indexOf("SetEnvironmentVariable('Path'");
     assert.equal(stagedVerIdx > 0 && stagedVerIdx < setEnvIdx, true);
+    // Install verifies target identity before overwriting.
+    const installGuardIdx = ps1.lastIndexOf('Assert-OwnedTargets');
+    assert.equal(installGuardIdx > stagedVerIdx && installGuardIdx < ps1.indexOf('Copy-Item -Force'), true);
   });
 
   void it(
@@ -132,6 +135,16 @@ void describe('distribution artifacts', () => {
           });
         });
         assert.equal(fs.existsSync(installedBin), true);
+
+        // Install refuses to overwrite the same foreign file.
+        assert.throws(() => {
+          execFileSync('/bin/sh', [INSTALL_SH, '--local', BUILT_CLI, '--bin-dir', binDir], {
+            encoding: 'utf8',
+            stdio: 'pipe',
+            timeout: 8000,
+          });
+        }, /does not appear to be an agy-switch binary/);
+        assert.equal(fs.readFileSync(installedBin, 'utf8'), '#!/bin/sh\necho foreign-tool\n');
 
         // Uninstall refuses symlinked binDir (both with and without trailing slash).
         const linkBinDir = path.join(tmpDir, 'link-bin');

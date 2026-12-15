@@ -96,7 +96,7 @@ const EN_FLAG_ROWS: readonly (readonly [string, string])[] = [
   ['    --discard-unsaved', 'Allow switching/logging out without saving an unsaved session'],
   ['    --restart-app', 'Gracefully quit & relaunch Antigravity desktop app (macOS/Linux; close-only on Windows)'],
   ['    --quota', 'Refresh live active-account quota via official agy usage (current/use)'],
-  ['    --json', 'Emit machine-readable JSON (never includes tokens)'],
+  ['    --json', 'Emit machine-readable JSON (never includes secrets)'],
   ['    --no-color', 'Disable ANSI colors and animations'],
   ['-h, --help', 'Show this help message'],
   ['-v, --version', 'Print version'],
@@ -124,7 +124,7 @@ const ZH_FLAG_ROWS: readonly (readonly [string, string])[] = [
   ['    --discard-unsaved', '允许在当前会话未保存时直接切换或登出'],
   ['    --restart-app', '切换后优雅重启 Antigravity 桌面端（macOS/Linux 自动重启，Windows 仅优雅关闭）'],
   ['    --quota', '在 current/use 时通过官方 agy usage 刷新实时额度'],
-  ['    --json', '输出结构化 JSON（永不含原始 Token）'],
+  ['    --json', '输出结构化 JSON（永不含敏感凭据）'],
   ['    --no-color', '关闭 ANSI 颜色与动效'],
   ['-h, --help', '显示帮助信息'],
   ['-v, --version', '显示版本号'],
@@ -133,6 +133,7 @@ const ZH_FLAG_ROWS: readonly (readonly [string, string])[] = [
 const EN_CLI: CliMessages = {
   helpText: [
     `${GLYPH.brand} ${APP_NAME} v${APP_VERSION} - Zero-network OS-keyring account switcher for Google Antigravity`,
+    'Press [g] in the picker to refresh quota online via official agy usage. No automatic checks.',
     '',
     'Usage:',
     ...formatHelpRows(EN_USAGE_ROWS, 33),
@@ -215,6 +216,7 @@ const EN_CLI: CliMessages = {
 const ZH_CLI: CliMessages = {
   helpText: [
     `${GLYPH.brand} ${APP_NAME} v${APP_VERSION} - 零网络请求、基于系统原生钥匙串的 Google Antigravity 多账号切换工具`,
+    '在交互界面按 [g] 由官方 agy usage 联网查询当前账号额度。不会自动查询。',
     '',
     '用法:',
     ...formatHelpRows(ZH_USAGE_ROWS, 33),

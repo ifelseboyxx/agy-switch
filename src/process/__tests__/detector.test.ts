@@ -51,28 +51,23 @@ void describe('process detector', () => {
   });
 
   void it('reports Linux relaunch spawn failure cleanly instead of crashing or falsely reporting restarted', async () => {
-    const savedPath = process.env.PATH;
-    process.env.PATH = '';
-    try {
-      let calls = 0;
-      const res = await restartDesktopAppGracefully(
-        [{ pid: 99999999, kind: 'antigravity-app', command: '/usr/bin/antigravity' }],
-        {
-          platform: 'linux',
-          waitMs: 50,
-          detectProcesses: () => {
-            calls += 1;
-            return Promise.resolve([]);
-          },
+    let calls = 0;
+    // Injected so a host with Antigravity installed in /usr/bin never launches the real app.
+    const res = await restartDesktopAppGracefully(
+      [{ pid: 99999999, kind: 'antigravity-app', command: '/usr/bin/antigravity' }],
+      {
+        platform: 'linux',
+        waitMs: 50,
+        detectProcesses: () => {
+          calls += 1;
+          return Promise.resolve([]);
         },
-      );
-      assert.equal(calls >= 1, true);
-      assert.equal(res.restarted, false);
-      assert.match(res.reason, /relaunch/i);
-    } finally {
-      if (savedPath === undefined) delete process.env.PATH;
-      else process.env.PATH = savedPath;
-    }
+        relaunchLinuxApp: () => Promise.resolve({ ok: false, error: 'spawn antigravity ENOENT' }),
+      },
+    );
+    assert.equal(calls >= 1, true);
+    assert.equal(res.restarted, false);
+    assert.match(res.reason, /relaunch.*ENOENT/i);
   });
 
   void it('parses POSIX ps output and excludes self PID', () => {

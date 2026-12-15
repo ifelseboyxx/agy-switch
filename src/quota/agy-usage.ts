@@ -1,7 +1,7 @@
-import fs from 'node:fs';
 import path from 'node:path';
 
 import { defaultCommandRunner } from '../core/command-runner.ts';
+import { findExecutableInDirs, isFullyQualifiedPath, partitionPathEntries } from '../core/executable.ts';
 import { isRecord, nonEmptyStr, sanitizeDiagnosticText } from '../core/guards.ts';
 import { resolveHomeDir } from '../core/paths.ts';
 import type { AccountQuotaSnapshot, OfficialUsageOptions, QuotaBucketSnapshot } from '../types.ts';
@@ -10,41 +10,21 @@ import { normalizeQuotaBucket, sortQuotaBuckets } from './normalize.ts';
 export const OFFICIAL_USAGE_TIMEOUT_MS = 25_000;
 const UNSAFE_WINDOWS_BATCH_PATH_RE = /["\r\n&|<>^%!]/;
 
-function isExecutableFileSync(filePath: string, platform: NodeJS.Platform): boolean {
-  try {
-    const stat = fs.statSync(filePath);
-    if (!stat.isFile()) return false;
-    if (platform === 'win32') return true;
-    return (stat.mode & 0o111) !== 0;
-  } catch {
-    return false;
-  }
-}
-
 export function findOfficialAgyBinary(
   env: NodeJS.ProcessEnv = process.env,
   platform: NodeJS.Platform = process.platform,
 ): string | null {
-  const pathRaw = nonEmptyStr(env.PATH) ?? nonEmptyStr(env.Path) ?? '';
-  const pathSep = platform === 'win32' ? ';' : ':';
-  const dirs = pathRaw.split(pathSep).filter((entry) => entry.length > 0);
-  if (platform !== 'win32') {
-    const localBin = path.join(resolveHomeDir(env), '.local', 'bin');
+  const dirs = [...partitionPathEntries(env, platform).trusted];
+  const home = resolveHomeDir(env);
+  // A relative HOME would make ~/.local/bin a cwd lookup, which is exactly what PATH filtering rules out.
+  if (platform !== 'win32' && isFullyQualifiedPath(home, platform)) {
+    const localBin = path.join(home, '.local', 'bin');
     if (!dirs.includes(localBin)) {
       dirs.push(localBin);
     }
   }
-
   const names = platform === 'win32' ? ['agy.exe', 'agy.cmd', 'agy.bat', 'agy'] : ['agy'];
-  for (const dir of dirs) {
-    for (const name of names) {
-      const candidate = path.join(dir, name);
-      if (isExecutableFileSync(candidate, platform)) {
-        return candidate;
-      }
-    }
-  }
-  return null;
+  return findExecutableInDirs(dirs, names, platform);
 }
 
 export function parseOfficialAgyUsageJson(stdout: string, now: Date = new Date()): AccountQuotaSnapshot {
@@ -124,6 +104,7 @@ export async function fetchActiveQuotaViaOfficialCli(
   const rawComSpec = nonEmptyStr(env.ComSpec);
   const safeComSpec =
     rawComSpec !== undefined &&
+    isFullyQualifiedPath(rawComSpec, 'win32') &&
     !UNSAFE_WINDOWS_BATCH_PATH_RE.test(rawComSpec) &&
     path.win32.basename(rawComSpec).toLowerCase() === 'cmd.exe'
       ? rawComSpec

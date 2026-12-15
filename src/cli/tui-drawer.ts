@@ -55,6 +55,16 @@ function drawerContent(ctx: TuiRenderContext): string[] {
   const { mode, list } = state;
   const width = cols - 3;
   const wrap = (text: string) => wrapText(stripTerminalControlChars(text), width);
+  if (mode.kind === 'idle' && state.details === true) {
+    const { status, accounts } = list;
+    const focused = accounts[state.cursor];
+    const details: string[] = [];
+    if (focused !== undefined) details.push(...wrap(formatIdentity(focused.alias, focused.email)));
+    if (status.credential !== null && (focused === undefined || focused.id !== status.matchedAccount?.id)) {
+      details.push(...wrap(`${t.labelActive}${status.credential.email ?? t.unknownEmail}`));
+    }
+    return details.length > 0 ? details : wrap(t.notSignedIn);
+  }
   if (mode.kind === 'idle') return state.toast === null ? [] : renderToast(state.toast, color, width);
   if (mode.kind === 'working') return [`${spin(ctx)} ${strong(mode.label, color)}`];
   if (mode.kind === 'input') {
@@ -63,6 +73,7 @@ function drawerContent(ctx: TuiRenderContext): string[] {
     return [
       ...wrap(mode.title).map((line) => accent(line, color)),
       ...wrap(`${mode.prompt}${value}_`).map((line) => paint(line, color)),
+      ...wrap(mode.error ?? '').map((line) => danger(line, color)),
     ];
   }
   if (mode.kind === 'confirm-remove') {
@@ -117,28 +128,30 @@ export function renderDrawer(ctx: TuiRenderContext): string[] {
 function idleHints({ state, cols, t }: TuiRenderContext): string[] {
   const { list } = state;
   const hints: string[] = [];
+  const compact = cols < 78;
+  if (list.accounts.length > 1) hints.push(compact ? t.footerMoveCompact : t.footerMove);
+  if (state.details === true) return [...hints, t.footerHide, t.footerQuit];
   if (list.accounts.length === 0) {
     if (list.status.signedIn) hints.push(t.footerEmptySave);
     if (state.canRefreshQuota === true) {
       hints.push(state.quotaRefreshing === true ? t.footerCancelQuota : t.footerQuota);
     }
-    hints.push(t.footerAdd, t.footerRefresh, t.footerQuit);
+    hints.push(t.footerAdd, t.footerRefresh, t.footerDetails, t.footerQuit);
     return hints;
   }
 
   const focused = list.accounts[state.cursor];
   const isFocusedActive = focused !== undefined && focused.id === list.status.matchedAccount?.id;
-  const compact = cols < 78;
 
-  if (list.accounts.length > 1) hints.push(compact ? t.footerMoveCompact : t.footerMove);
   if (!isFocusedActive) hints.push(t.footerSwitch);
   else if (list.status.tokenDrifted) hints.push(t.footerSync);
+  else hints.push(t.footerCheck);
   if (list.status.signedIn && list.status.unsaved) hints.push(t.footerSave);
   if (state.canRefreshQuota === true) {
     hints.push(state.quotaRefreshing === true ? t.footerCancelQuota : t.footerQuota);
   }
   if (state.undoAlias !== null) hints.push(compact ? t.footerUndoCompact : t.footerUndo(state.undoAlias));
-  hints.push(t.footerAdd);
+  hints.push(t.footerAdd, t.footerDetails);
   hints.push(t.footerRename, t.footerRemove);
   hints.push(t.footerQuit);
 

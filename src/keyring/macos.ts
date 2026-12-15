@@ -177,6 +177,9 @@ export function createMacosKeyring(options: MacosKeyringOptions = {}): KeyringBa
     async set(service: string, account: string, secret: string): Promise<void> {
       const addLine = buildInteractiveAddLine(service, account, secret, keychainPath);
       const previous = await getEntry(service, account);
+      // Not `add-generic-password -U`: an in-place update keeps the ACL of an item Antigravity created, which
+      // cannot be verified without the real login keychain. A crash between delete and add empties only this slot;
+      // callers keep a second copy (vault backup before an active write, active slot during save) to recover from.
       await deleteEntry(service, account);
 
       const writeRes = await writeInteractive(addLine, [secret]);

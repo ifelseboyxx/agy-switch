@@ -10,6 +10,23 @@ $Repo = 'ifelseboyxx/agy-switch'
 $CliPath = Join-Path $InstallDir 'cli.mjs'
 $ShimPath = Join-Path $InstallDir 'agy-switch.cmd'
 
+function Assert-OwnedTargets {
+  foreach ($TargetFile in @($CliPath, $ShimPath)) {
+    if (-not (Test-Path -LiteralPath $TargetFile)) { continue }
+    $Item = Get-Item -LiteralPath $TargetFile -Force
+    if (($Item.Attributes -band [System.IO.FileAttributes]::Directory) -or ($Item.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
+      throw "Refusing to modify directory or reparse point: $TargetFile"
+    }
+    if ($TargetFile -eq $CliPath) {
+      if (-not (Select-String -LiteralPath $TargetFile -SimpleMatch -Quiet 'agy-switch-vault')) {
+        throw "Refusing to modify ${TargetFile}: file does not appear to be an agy-switch binary"
+      }
+    } elseif (-not (Select-String -LiteralPath $TargetFile -SimpleMatch -Quiet 'cli.mjs')) {
+      throw "Refusing to modify ${TargetFile}: file does not appear to be an agy-switch shim"
+    }
+  }
+}
+
 if ($Uninstall) {
   if (-not (Test-Path -LiteralPath $InstallDir)) {
     Write-Host "[INFO] $InstallDir is not installed"
@@ -19,20 +36,10 @@ if ($Uninstall) {
   if ($DirItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
     throw "Refusing to uninstall from symlink or reparse point directory: $InstallDir"
   }
+  Assert-OwnedTargets
   $RemovedAny = $false
   foreach ($OwnedFile in @($CliPath, $ShimPath)) {
     if (Test-Path -LiteralPath $OwnedFile) {
-      $Item = Get-Item -LiteralPath $OwnedFile -Force
-      if (($Item.Attributes -band [System.IO.FileAttributes]::Directory) -or ($Item.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
-        throw "Refusing to remove directory or reparse point: $OwnedFile"
-      }
-      if ($OwnedFile -eq $CliPath) {
-        if (-not (Select-String -LiteralPath $OwnedFile -SimpleMatch -Quiet 'agy-switch-vault')) {
-          throw "Refusing to remove ${OwnedFile}: file does not appear to be an agy-switch binary"
-        }
-      } elseif (-not (Select-String -LiteralPath $OwnedFile -SimpleMatch -Quiet 'cli.mjs')) {
-        throw "Refusing to remove ${OwnedFile}: file does not appear to be an agy-switch shim"
-      }
       Remove-Item -LiteralPath $OwnedFile -Force
       $RemovedAny = $true
     }
@@ -105,14 +112,7 @@ try {
     New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
   }
 
-  foreach ($TargetFile in @($CliPath, $ShimPath)) {
-    if (Test-Path -LiteralPath $TargetFile) {
-      $TargetItem = Get-Item -LiteralPath $TargetFile -Force
-      if (($TargetItem.Attributes -band [System.IO.FileAttributes]::Directory) -or ($TargetItem.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
-        throw "Refusing to overwrite directory or reparse point: $TargetFile"
-      }
-    }
-  }
+  Assert-OwnedTargets
 
   Copy-Item -Force -LiteralPath $Staged -Destination $CliPath
   "@echo off`r`nnode `"%~dp0cli.mjs`" %*`r`n" | Set-Content -Encoding ASCII -NoNewline -LiteralPath $ShimPath

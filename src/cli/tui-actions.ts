@@ -13,7 +13,7 @@ import { formatDiagnostic } from './diagnostics.ts';
 import { formatAppRestartReason, getTuiMessages } from './i18n.ts';
 import { createGuidedAddController } from './tui-add-actions.ts';
 import type { TuiMode, TuiToast, UnsavedDecision } from './tui-view.ts';
-import { GLYPH, formatIdentity } from './ui-tokens.ts';
+import { GLYPH, maskEmail } from './ui-tokens.ts';
 
 export interface TuiSessionContext {
   readonly service: AccountSwitcherService;
@@ -42,10 +42,7 @@ export interface TuiSessionContext {
 export interface TuiActions {
   executeSwitch(
     target: AccountRecord,
-    opts: Pick<
-      SwitchAccountOptions,
-      'force' | 'autoSaveUnsaved' | 'discardUnsaved' | 'restartApp' | 'expectedActiveFingerprint'
-    >,
+    opts: Pick<SwitchAccountOptions, 'force' | 'autoSaveUnsaved' | 'restartApp' | 'expectedActiveFingerprint'>,
   ): Promise<void>;
   startSwitchFlow(target: AccountRecord): Promise<void>;
   confirmSwitchUnsaved(target: AccountRecord, opts: UnsavedDecision): Promise<void>;
@@ -150,7 +147,8 @@ export function createTuiActions(ctx: TuiSessionContext): TuiActions {
           return;
         }
         ctx.setLiveSessionQuota(result.account === null ? result.quota : null);
-        const label = result.account?.alias ?? result.email ?? t.activeAccountFallback;
+        const label =
+          result.account?.alias ?? (result.email !== null ? maskEmail(result.email) : t.activeAccountFallback);
         ctx.setToast('ok', t.toastUpdatedQuota(label));
       })
       .catch((err: unknown) => {
@@ -211,12 +209,7 @@ export function createTuiActions(ctx: TuiSessionContext): TuiActions {
         return;
       }
 
-      const parts: string[] = [
-        t.toastSwitched(
-          result.previousAccount?.alias ?? t.noneAccount,
-          formatIdentity(result.target.alias, result.target.email),
-        ),
-      ];
+      const parts: string[] = [t.toastSwitched(result.previousAccount?.alias ?? t.noneAccount, result.target.alias)];
       if (result.autoSavedUnsavedAccount !== undefined && result.autoSavedUnsavedAccount !== null) {
         parts.push(t.toastAutoSaved(result.autoSavedUnsavedAccount.alias));
       } else if (result.autoSavedPrevious && result.previousAccount !== null) {
@@ -277,8 +270,21 @@ export function createTuiActions(ctx: TuiSessionContext): TuiActions {
           force: true,
           expectedActiveFingerprint: list.status.credential?.payloadFingerprint ?? null,
         });
-      } else {
-        ctx.setToast('info', t.toastAlreadyActive(target.alias));
+        return;
+      }
+      ctx.setBusy(true);
+      ctx.setMode({ kind: 'working', label: t.switchPhase('checking') });
+      ctx.ensureSpinner();
+      ctx.draw();
+      try {
+        await ctx.refreshState();
+        ctx.setMode({ kind: 'idle' });
+        ctx.clearSpinner();
+        ctx.setToast('info', t.toastRefreshedStatus);
+      } catch (err: unknown) {
+        await reportActionFailure(err, 'Refresh failed.');
+      } finally {
+        ctx.setBusy(false);
       }
       return;
     }
@@ -297,7 +303,6 @@ export function createTuiActions(ctx: TuiSessionContext): TuiActions {
 
     await proceedSwitchAfterUnsavedCheck(target, {
       autoSaveUnsaved: false,
-      discardUnsaved: false,
       expectedActiveFingerprint: list.status.credential?.payloadFingerprint ?? null,
     });
   };
@@ -351,7 +356,7 @@ export function createTuiActions(ctx: TuiSessionContext): TuiActions {
         ctx.setMode({ kind: 'idle' });
         ctx.clearSpinner();
         await ctx.refreshState(saved.account.id);
-        const msg = t.toastSaved(saved.created, formatIdentity(saved.account.alias, saved.account.email));
+        const msg = t.toastSaved(saved.created, saved.account.alias);
         ctx.setExitSummary(msg);
         ctx.setToast('ok', msg);
         ctx.triggerSettleHighlight(saved.account.id);
@@ -382,7 +387,7 @@ export function createTuiActions(ctx: TuiSessionContext): TuiActions {
         ctx.setMode({ kind: 'idle' });
         ctx.clearSpinner();
         await ctx.refreshState(saved.account.id);
-        const msg = t.toastAdded(formatIdentity(saved.account.alias, saved.account.email));
+        const msg = t.toastAdded(saved.account.alias);
         ctx.setExitSummary(msg);
         ctx.setToast('ok', msg);
         ctx.triggerSettleHighlight(saved.account.id);
