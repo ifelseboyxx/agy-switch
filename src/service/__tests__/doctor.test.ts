@@ -13,7 +13,7 @@ import {
 import { decodeCredentialOffline } from '../../core/token-codec.ts';
 import { createMemoryKeyring } from '../../keyring/memory.ts';
 import { readAccountIndexSync } from '../../store/account-store.ts';
-import { runDoctor } from '../doctor.ts';
+import { buildHelperBinaryCheck, runDoctor } from '../doctor.ts';
 import { assertVaultIdentityMatches } from '../guards.ts';
 import { createAccountSwitcherService } from '../switcher.ts';
 
@@ -330,6 +330,26 @@ void describe('doctor', () => {
       assert.throws(() => readAccountIndexSync(switchHome), /credential material|secret/i);
     } finally {
       fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  void it('lists resolved helper paths and warns about relative PATH entries', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-switch-doctor-path-'));
+    try {
+      const agyName = process.platform === 'win32' ? 'agy.exe' : 'agy';
+      fs.writeFileSync(path.join(dir, agyName), '#!/bin/sh\n', { mode: 0o755 });
+      const clean = buildHelperBinaryCheck({ PATH: dir, HOME: dir }, process.platform);
+      assert.equal(clean.severity, 'ok');
+      assert.equal(clean.detail?.includes(`agy=${path.join(dir, agyName)}`), true);
+
+      const sep = process.platform === 'win32' ? ';' : ':';
+      const tainted = buildHelperBinaryCheck({ PATH: ['.', '', dir].join(sep), HOME: dir }, process.platform);
+      assert.equal(tainted.severity, 'warn');
+      // Windows drops empty entries (a trailing ";" is routine there), so only "." is reported.
+      const ignored = process.platform === 'win32' ? '"."' : '".", ""';
+      assert.equal(tainted.detail?.includes(`Ignored PATH entries: ${ignored}.`), true);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
     }
   });
 });

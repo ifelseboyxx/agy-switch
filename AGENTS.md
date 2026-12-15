@@ -14,7 +14,7 @@ Repository guidance for automated agents working in `agy-switch`.
 
 ## Non-Negotiable Invariants
 
-1. Zero runtime dependencies (`dependencies` must remain empty in `package.json`).
+1. Zero runtime dependencies (`dependencies`, `optionalDependencies`, and `peerDependencies` must remain empty in `package.json`).
 2. Zero network modules, zero `fetch()`, zero OAuth client secrets, zero `SIGKILL` in `src/`.
 3. Never write raw credentials to disk or stdout; never pass secrets in subprocess `argv`.
 4. Keep every source file `<= 500` lines and free of pictographic emoji.

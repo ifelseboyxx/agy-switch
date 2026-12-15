@@ -1,8 +1,9 @@
 import { spawn } from 'node:child_process';
 
 import { defaultCommandRunner } from '../core/command-runner.ts';
+import { resolveTrustedCommand } from '../core/executable.ts';
 import { sanitizeDiagnosticText } from '../core/guards.ts';
-import type { RestartDesktopOptions, RestartDesktopResult, RunningProcessInfo } from '../types.ts';
+import type { LinuxRelaunchResult, RestartDesktopOptions, RestartDesktopResult, RunningProcessInfo } from '../types.ts';
 import { detectRunningAntigravityProcesses } from './detector.ts';
 
 const GRACEFUL_WAIT_MS = 5000;
@@ -63,10 +64,15 @@ async function verifyMatchingAppPids(
   });
 }
 
-function spawnDetachedLinuxApp(): Promise<{ readonly ok: boolean; readonly error?: string }> {
+function spawnDetachedLinuxApp(): Promise<LinuxRelaunchResult> {
   return new Promise((resolve) => {
+    const executable = resolveTrustedCommand('antigravity', process.env, 'linux');
+    if (executable === null) {
+      resolve({ ok: false, error: 'antigravity was not found in trusted locations' });
+      return;
+    }
     let settled = false;
-    const child = spawn('antigravity', [], { detached: true, stdio: 'ignore' });
+    const child = spawn(executable, [], { detached: true, stdio: 'ignore' });
     child.once('error', (err) => {
       if (settled) return;
       settled = true;
@@ -153,7 +159,7 @@ export async function restartDesktopAppGracefully(
         reason: 'Antigravity desktop app did not exit on SIGTERM; skipped force kill. Restart it manually.',
       };
     }
-    const relaunch = await spawnDetachedLinuxApp();
+    const relaunch = await (options.relaunchLinuxApp ?? spawnDetachedLinuxApp)();
     if (!relaunch.ok) {
       const detail = sanitizeDiagnosticText(relaunch.error ?? '', 'spawn failed');
       return { restarted: false, reason: `Failed to relaunch Antigravity: ${detail}` };

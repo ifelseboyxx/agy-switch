@@ -223,11 +223,17 @@ export interface RestartDesktopResult {
   readonly reason: string;
 }
 
+export interface LinuxRelaunchResult {
+  readonly ok: boolean;
+  readonly error?: string;
+}
+
 export interface RestartDesktopOptions {
   readonly platform?: NodeJS.Platform;
   readonly runCommand?: CommandRunner;
   readonly waitMs?: number;
   readonly detectProcesses?: (options?: { readonly timeoutMs?: number }) => Promise<readonly RunningProcessInfo[]>;
+  readonly relaunchLinuxApp?: () => Promise<LinuxRelaunchResult>;
 }
 
 export interface SwitcherServiceDeps {

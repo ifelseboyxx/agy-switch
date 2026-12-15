@@ -1,13 +1,45 @@
 import { ANTIGRAVITY_KEYRING_ACCOUNT, ANTIGRAVITY_KEYRING_SERVICE, VAULT_KEYRING_SERVICE } from '../core/constants.ts';
+import { partitionPathEntries, resolveTrustedCommand } from '../core/executable.ts';
 import { lstatIfPresentSync } from '../core/fs-utils.ts';
 import { isSupportedNodeVersion, NODE_RANGE_LABEL, sanitizeDiagnosticText } from '../core/guards.ts';
 import { resolveIndexPath, resolveLegacyCliTokenPath, resolveSwitchHome } from '../core/paths.ts';
 import { decodeCredentialOffline } from '../core/token-codec.ts';
 import { readVaultSecret } from '../keyring/chunked.ts';
 import { detectRunningAntigravityProcesses } from '../process/detector.ts';
+import { findOfficialAgyBinary } from '../quota/agy-usage.ts';
 import { findAccountByCredential, readAccountIndexSync } from '../store/account-store.ts';
 import type { DoctorCheck, DoctorDeps, DoctorReport } from '../types.ts';
 import { assertVaultIdentityMatches, matchesVaultFingerprints } from './guards.ts';
+
+// Mirrors the bare command names passed to defaultCommandRunner and restart.ts on each platform.
+const HELPER_COMMANDS: Readonly<Record<string, readonly string[]>> = {
+  darwin: ['osascript', 'open', 'ps'],
+  linux: ['secret-tool', 'ps', 'antigravity'],
+  win32: ['powershell.exe', 'tasklist', 'taskkill', 'cmd.exe'],
+};
+
+export function buildHelperBinaryCheck(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): DoctorCheck {
+  const resolved = (HELPER_COMMANDS[platform] ?? []).map(
+    (name) => `${name}=${resolveTrustedCommand(name, env, platform) ?? 'not found'}`,
+  );
+  resolved.push(`agy=${findOfficialAgyBinary(env, platform) ?? 'not found'}`);
+  const { rejected } = partitionPathEntries(env, platform);
+  if (rejected.length === 0) {
+    return {
+      id: 'helper-binaries',
+      severity: 'ok',
+      summary: 'Helper binaries resolve from absolute locations only',
+      detail: resolved.join(', '),
+    };
+  }
+  const shown = rejected.map((entry) => JSON.stringify(entry)).join(', ');
+  return {
+    id: 'helper-binaries',
+    severity: 'warn',
+    summary: `PATH contains ${rejected.length} relative or empty entr${rejected.length === 1 ? 'y' : 'ies'}; agy-switch ignores them`,
+    detail: `Ignored PATH entries: ${shown}. Resolved: ${resolved.join(', ')}. Remove relative entries from PATH.`,
+  };
+}
 
 export async function runDoctor(deps: DoctorDeps): Promise<DoctorReport> {
   const env = deps.env ?? process.env;
@@ -168,6 +200,8 @@ export async function runDoctor(deps: DoctorDeps): Promise<DoctorReport> {
       summary: 'No conflicting plaintext CLI fallback token file found',
     });
   }
+
+  checks.push(buildHelperBinaryCheck(env, platform));
 
   try {
     const running = await detectProcesses();

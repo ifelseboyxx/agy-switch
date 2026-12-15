@@ -68,24 +68,31 @@ while [ "$BIN_DIR" != "/" ] && [ "${BIN_DIR%/}" != "$BIN_DIR" ]; do
 done
 TARGET_PATH="${BIN_DIR}/agy-switch"
 
-if [ "$UNINSTALL" -eq 1 ]; then
+check_target() {
   if [ -L "$BIN_DIR" ]; then
-    echo "[FAIL] Refusing to uninstall from symlinked directory: ${BIN_DIR}" >&2
+    echo "[FAIL] Refusing to modify symlinked directory: ${BIN_DIR}" >&2
     exit 1
   fi
   if [ -L "$TARGET_PATH" ]; then
-    echo "[FAIL] Refusing to remove symlinked target: ${TARGET_PATH}" >&2
+    echo "[FAIL] Refusing to modify symlinked target: ${TARGET_PATH}" >&2
     exit 1
   fi
+  if [ ! -e "$TARGET_PATH" ]; then
+    return
+  fi
+  if [ ! -f "$TARGET_PATH" ]; then
+    echo "[FAIL] Refusing to modify non-regular file: ${TARGET_PATH}" >&2
+    exit 1
+  fi
+  if ! head -n 1 "$TARGET_PATH" | grep -q '^#!/usr/bin/env node' || ! grep -q 'agy-switch-vault' "$TARGET_PATH"; then
+    echo "[FAIL] Refusing to modify ${TARGET_PATH}: file does not appear to be an agy-switch binary" >&2
+    exit 1
+  fi
+}
+
+if [ "$UNINSTALL" -eq 1 ]; then
+  check_target
   if [ -e "$TARGET_PATH" ]; then
-    if [ ! -f "$TARGET_PATH" ]; then
-      echo "[FAIL] Refusing to remove non-regular file: ${TARGET_PATH}" >&2
-      exit 1
-    fi
-    if ! head -n 1 "$TARGET_PATH" | grep -q '^#!/usr/bin/env node' || ! grep -q 'agy-switch-vault' "$TARGET_PATH"; then
-      echo "[FAIL] Refusing to remove ${TARGET_PATH}: file does not appear to be an agy-switch binary" >&2
-      exit 1
-    fi
     rm -f "$TARGET_PATH"
     echo "[OK] Removed ${TARGET_PATH}"
   else
@@ -157,14 +164,7 @@ else
   echo "[OK] Verified SHA-256 (${ACTUAL_SHA})"
 fi
 
-if [ -L "$BIN_DIR" ]; then
-  echo "[FAIL] Refusing to install into symlinked directory: ${BIN_DIR}" >&2
-  exit 1
-fi
-if [ -L "$TARGET_PATH" ]; then
-  echo "[FAIL] Refusing to overwrite symlinked target: ${TARGET_PATH}" >&2
-  exit 1
-fi
+check_target
 
 chmod 755 "$STAGED"
 INSTALLED_VER="$(node "$STAGED" --version)"
