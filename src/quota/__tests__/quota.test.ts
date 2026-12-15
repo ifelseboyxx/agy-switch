@@ -228,7 +228,10 @@ void describe('official agy usage --json parser & binary discovery', () => {
       assert.equal(findOfficialAgyBinary(env), fakeBin);
       assert.equal(findOfficialAgyBinary({ PATH: '', HOME: path.join(dir, 'empty-home') }), null);
       const relativeDir = path.relative(process.cwd(), dir);
-      assert.equal(findOfficialAgyBinary({ PATH: relativeDir, HOME: path.join(dir, 'empty-home') }), null);
+      // Across Windows drives path.relative returns an absolute path, so there is no relative entry to test.
+      if (!path.isAbsolute(relativeDir)) {
+        assert.equal(findOfficialAgyBinary({ PATH: relativeDir, HOME: path.join(dir, 'empty-home') }), null);
+      }
       if (process.platform !== 'win32') {
         const home = path.join(dir, 'home');
         fs.mkdirSync(path.join(home, '.local', 'bin'), { recursive: true });
