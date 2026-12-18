@@ -1,31 +1,12 @@
-import path from 'node:path';
-
 import { defaultCommandRunner } from '../core/command-runner.ts';
-import { findExecutableInDirs, isFullyQualifiedPath, partitionPathEntries } from '../core/executable.ts';
+import { buildOfficialAgyCommand, findOfficialAgyBinary } from '../core/executable.ts';
 import { isRecord, nonEmptyStr, sanitizeDiagnosticText } from '../core/guards.ts';
-import { resolveHomeDir } from '../core/paths.ts';
 import type { AccountQuotaSnapshot, OfficialUsageOptions, QuotaBucketSnapshot } from '../types.ts';
 import { normalizeQuotaBucket, sortQuotaBuckets } from './normalize.ts';
 
-export const OFFICIAL_USAGE_TIMEOUT_MS = 25_000;
-const UNSAFE_WINDOWS_BATCH_PATH_RE = /["\r\n&|<>^%!]/;
+export { findOfficialAgyBinary } from '../core/executable.ts';
 
-export function findOfficialAgyBinary(
-  env: NodeJS.ProcessEnv = process.env,
-  platform: NodeJS.Platform = process.platform,
-): string | null {
-  const dirs = [...partitionPathEntries(env, platform).trusted];
-  const home = resolveHomeDir(env);
-  // A relative HOME would make ~/.local/bin a cwd lookup, which is exactly what PATH filtering rules out.
-  if (platform !== 'win32' && isFullyQualifiedPath(home, platform)) {
-    const localBin = path.join(home, '.local', 'bin');
-    if (!dirs.includes(localBin)) {
-      dirs.push(localBin);
-    }
-  }
-  const names = platform === 'win32' ? ['agy.exe', 'agy.cmd', 'agy.bat', 'agy'] : ['agy'];
-  return findExecutableInDirs(dirs, names, platform);
-}
+export const OFFICIAL_USAGE_TIMEOUT_MS = 25_000;
 
 export function parseOfficialAgyUsageJson(stdout: string, now: Date = new Date()): AccountQuotaSnapshot {
   const trimmed = stdout.trim();
@@ -97,25 +78,12 @@ export async function fetchActiveQuotaViaOfficialCli(
   }
 
   const runCommand = options.runCommand ?? defaultCommandRunner;
-  const isWindowsBatch = platform === 'win32' && /\.(?:cmd|bat)$/i.test(binPath);
-  if (isWindowsBatch && UNSAFE_WINDOWS_BATCH_PATH_RE.test(binPath)) {
-    throw new Error('Refusing to invoke unsafe Windows batch path for official "agy" CLI.');
-  }
-  const rawComSpec = nonEmptyStr(env.ComSpec);
-  const safeComSpec =
-    rawComSpec !== undefined &&
-    isFullyQualifiedPath(rawComSpec, 'win32') &&
-    !UNSAFE_WINDOWS_BATCH_PATH_RE.test(rawComSpec) &&
-    path.win32.basename(rawComSpec).toLowerCase() === 'cmd.exe'
-      ? rawComSpec
-      : 'cmd.exe';
-  const command = isWindowsBatch ? safeComSpec : binPath;
-  const args = isWindowsBatch ? ['/d', '/s', '/c', `""${binPath}" usage --json"`] : ['usage', '--json'];
-  const result = await runCommand(command, args, {
+  const spec = buildOfficialAgyCommand(binPath, ['usage', '--json'], env, platform);
+  const result = await runCommand(spec.command, spec.args, {
     env,
     timeoutMs: options.timeoutMs ?? OFFICIAL_USAGE_TIMEOUT_MS,
     signal: options.signal,
-    ...(isWindowsBatch ? { windowsVerbatimArguments: true } : {}),
+    ...(spec.windowsVerbatimArguments === true ? { windowsVerbatimArguments: true } : {}),
   });
 
   if (result.code !== 0) {

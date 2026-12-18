@@ -1,12 +1,13 @@
 import { ANTIGRAVITY_KEYRING_ACCOUNT, ANTIGRAVITY_KEYRING_SERVICE, VAULT_KEYRING_SERVICE } from '../core/constants.ts';
+import { findOfficialAgyBinary } from '../core/executable.ts';
 import { withFileLock } from '../core/fs-utils.ts';
 import { normalizeAlias, sanitizeDiagnosticText } from '../core/guards.ts';
 import { resolveLockPath, resolveSwitchHome } from '../core/paths.ts';
 import { decodeCredentialOffline, deriveProfileId } from '../core/token-codec.ts';
 import { deleteVaultSecret, readVaultSecret } from '../keyring/chunked.ts';
 import { detectRunningAntigravityProcesses } from '../process/detector.ts';
-import { restartDesktopAppGracefully } from '../process/restart.ts';
-import { fetchActiveQuotaViaOfficialCli, findOfficialAgyBinary } from '../quota/agy-usage.ts';
+import { restartAgyServerGracefully, restartDesktopAppGracefully } from '../process/restart.ts';
+import { fetchActiveQuotaViaOfficialCli } from '../quota/agy-usage.ts';
 import { readLatestAgyHudQuota } from '../quota/hud-reader.ts';
 import {
   findAccountByCredential,
@@ -67,9 +68,11 @@ export function createAccountSwitcherService(deps: SwitcherServiceDeps): Account
   const switchHome = deps.switchHome ?? resolveSwitchHome(env);
   const vaultService = deps.vaultService ?? VAULT_KEYRING_SERVICE;
   const lockPath = resolveLockPath(switchHome);
-  const detectProcesses = deps.detectProcesses ?? (() => detectRunningAntigravityProcesses());
+  const detectProcesses = deps.detectProcesses ?? (() => detectRunningAntigravityProcesses({ env }));
   const restartDesktop =
     deps.restartDesktopApp ?? ((procs: readonly RunningProcessInfo[]) => restartDesktopAppGracefully(procs));
+  const restartServer =
+    deps.restartAgyServer ?? ((procs: readonly RunningProcessInfo[]) => restartAgyServerGracefully(procs, { env }));
   const readPassiveQuota =
     deps.readPassiveQuota ?? ((minUpdatedAtMs: number | null) => readLatestAgyHudQuota({ env, minUpdatedAtMs }));
   const fetchUsage =
@@ -260,6 +263,7 @@ export function createAccountSwitcherService(deps: SwitcherServiceDeps): Account
             autoSavedUnsavedAccount: null,
             runningProcesses: [],
             appRestarted: false,
+            serverRestarted: false,
           };
         }
 
@@ -345,6 +349,29 @@ export function createAccountSwitcherService(deps: SwitcherServiceDeps): Account
           appRestartReason = 'No running desktop app detected. Open Antigravity manually.';
         }
 
+        let serverRestarted = false;
+        let serverRestartReason: string | undefined;
+        if (options.restartServer === true && running.some((p) => p.kind === 'agy-server')) {
+          options.onPhase?.('restarting-server');
+          try {
+            const restartRes = await restartServer(running);
+            serverRestarted = restartRes.restarted;
+            if (!serverRestarted) {
+              serverRestartReason = sanitizeDiagnosticText(
+                restartRes.reason ?? '',
+                'Restart background agy server manually ("agy server restart").',
+              );
+            }
+          } catch (err: unknown) {
+            serverRestartReason = sanitizeDiagnosticText(
+              err instanceof Error ? err.message : String(err),
+              'Restart background agy server manually ("agy server restart").',
+            );
+          }
+        } else if (options.restartServer === true) {
+          serverRestartReason = 'No running background agy server detected.';
+        }
+
         return {
           target: switchedTarget,
           previousAccount,
@@ -354,6 +381,8 @@ export function createAccountSwitcherService(deps: SwitcherServiceDeps): Account
           runningProcesses: running,
           appRestarted,
           ...(appRestartReason !== undefined ? { appRestartReason } : {}),
+          serverRestarted,
+          ...(serverRestartReason !== undefined ? { serverRestartReason } : {}),
         };
       });
     },

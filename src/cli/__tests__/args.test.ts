@@ -12,11 +12,12 @@ void describe('parseCliArgs', () => {
   });
 
   void it('parses subcommand aliases and boolean/value flags', () => {
-    const parsed = parseCliArgs(['switch', 'work', '--force', '--restart-app', '--json']);
+    const parsed = parseCliArgs(['switch', 'work', '--force', '--restart-app', '--restart-server', '--json']);
     assert.equal(parsed.command, 'use');
     assert.deepEqual(parsed.positionals, ['work']);
     assert.equal(parsed.force, true);
     assert.equal(parsed.restartApp, true);
+    assert.equal(parsed.restartServer, true);
     assert.equal(parsed.json, true);
 
     const saved = parseCliArgs(['save', '--alias=personal']);

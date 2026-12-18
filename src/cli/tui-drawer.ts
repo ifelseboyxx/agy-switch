@@ -17,17 +17,36 @@ import {
   wrapText,
 } from './ui-tokens.ts';
 
+export function hasIdleAgyServer(procs: readonly RunningProcessInfo[]): boolean {
+  const servers = procs.filter((p) => p.kind === 'agy-server');
+  return servers.length > 0 && servers.every((p) => p.activeTurns === 0);
+}
+
 export function formatProcessSummary(
   procs: readonly RunningProcessInfo[],
   t: TuiMessages,
   probeFailed?: boolean,
 ): string {
   if (probeFailed === true) return t.processProbeUnknown;
-  const hasApp = procs.some((p) => p.kind === 'antigravity-app');
-  const hasCli = procs.some((p) => p.kind === 'agy-cli');
-  if (hasApp && hasCli) return t.processBoth;
-  if (hasApp) return 'Antigravity.app';
-  return 'agy CLI';
+  const labels: string[] = [];
+  if (procs.some((p) => p.kind === 'antigravity-app')) {
+    labels.push('Antigravity.app');
+  }
+  const serverProcs = procs.filter((p) => p.kind === 'agy-server');
+  if (serverProcs.length > 0) {
+    const activeTurns = serverProcs.reduce(
+      (sum, p) => sum + (p.activeTurns !== undefined && p.activeTurns > 0 ? p.activeTurns : 0),
+      0,
+    );
+    labels.push(activeTurns > 0 ? t.processServerActive(activeTurns) : 'agy server');
+  }
+  if (procs.some((p) => p.kind === 'agy-cli')) {
+    labels.push('agy CLI');
+  }
+  if (labels.length === 0) return 'agy CLI';
+  if (labels.length === 1) return labels[0] ?? 'agy CLI';
+  if (labels.length === 2) return `${labels[0]}${t.processAnd}${labels[1]}`;
+  return `${labels.slice(0, -1).join(t.processComma)}${t.processAnd}${labels[labels.length - 1]}`;
 }
 
 function spin({ state, color }: TuiRenderContext): string {
@@ -112,7 +131,13 @@ function drawerContent(ctx: TuiRenderContext): string[] {
   } else {
     const proc = formatProcessSummary(mode.processes, t, mode.probeFailed);
     const title = mode.probeFailed === true ? proc : t.confirmRunningTitle(proc);
-    const hint = mode.kind === 'confirm-add-running' ? t.confirmAddRunningHint : t.confirmRunningHint;
+    const hasServer = mode.processes.some((p) => p.kind === 'agy-server');
+    const hint =
+      mode.kind === 'confirm-add-running'
+        ? t.confirmAddRunningHint
+        : hasServer
+          ? t.confirmRunningServerHint
+          : t.confirmRunningHint;
     lines.push(...wrap(`${title} ${hint}`).map((line) => warning(line, color)));
   }
   return lines;
@@ -172,8 +197,14 @@ function footerHints(ctx: TuiRenderContext): string[] {
       return [t.footerRemoveConfirm, t.footerRemoveKeep];
     case 'confirm-switch-unsaved':
       return [t.footerUnsaved(mode.suggestedAlias)];
-    case 'confirm-switch-running':
-      return [mode.processes.some((p) => p.kind === 'antigravity-app') ? t.footerRunningApp : t.footerRunningCli];
+    case 'confirm-switch-running': {
+      const hasApp = mode.processes.some((p) => p.kind === 'antigravity-app');
+      const idleServer = hasIdleAgyServer(mode.processes);
+      if (hasApp && idleServer) return [t.footerRunningBoth];
+      if (hasApp) return [t.footerRunningApp];
+      if (idleServer) return [t.footerRunningServer];
+      return [t.footerRunningCli];
+    }
     case 'confirm-add-running':
       return [t.footerAddRunning];
     case 'guided-add':

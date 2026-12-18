@@ -352,4 +352,93 @@ void describe('doctor', () => {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  void it('distinguishes matching vs stale plaintext CLI token files without leaking raw tokens', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-switch-doc-cli-token-'));
+    try {
+      const switchHome = path.join(tmpRoot, 'switch-home');
+      const legacyDir = path.join(tmpRoot, '.gemini', 'antigravity-cli');
+      const tokenPath = path.join(legacyDir, 'antigravity-oauth-token');
+      fs.mkdirSync(legacyDir, { recursive: true });
+
+      const keyring = createMemoryKeyring();
+      await keyring.set(ANTIGRAVITY_KEYRING_SERVICE, ANTIGRAVITY_KEYRING_ACCOUNT, makeBlob('alice@example.com'));
+
+      fs.writeFileSync(
+        tokenPath,
+        JSON.stringify({
+          token: { access_token: 'secret-at-match', refresh_token: 'rt-alice@example.com' },
+          id_token_email: 'alice@example.com',
+        }),
+        'utf8',
+      );
+      const matchedReport = await runDoctor({
+        keyring,
+        switchHome,
+        env: { HOME: tmpRoot, USERPROFILE: tmpRoot },
+        detectProcesses: () => Promise.resolve([]),
+      });
+      const matchedCheck = matchedReport.checks.find((c) => c.id === 'legacy-cli-token-file');
+      assert.equal(matchedCheck?.severity, 'warn');
+      assert.match(matchedCheck?.summary ?? '', /matches active keyring account/i);
+      assert.match(matchedCheck?.detail ?? '', /agy server/i);
+      assert.equal(JSON.stringify(matchedCheck).includes('secret-at-match'), false);
+      assert.equal(JSON.stringify(matchedCheck).includes('rt-alice@example.com'), false);
+
+      fs.writeFileSync(
+        tokenPath,
+        JSON.stringify({
+          token: { access_token: 'secret-at-other', refresh_token: 'rt-bob@example.com' },
+          id_token_email: 'bob@example.com',
+        }),
+        'utf8',
+      );
+      const staleReport = await runDoctor({
+        keyring,
+        switchHome,
+        env: { HOME: tmpRoot, USERPROFILE: tmpRoot },
+        detectProcesses: () => Promise.resolve([]),
+      });
+      const staleCheck = staleReport.checks.find((c) => c.id === 'legacy-cli-token-file');
+      assert.equal(staleCheck?.severity, 'warn');
+      assert.match(staleCheck?.summary ?? '', /different account than OS keyring/i);
+      assert.match(staleCheck?.detail ?? '', /agy server/i);
+      assert.equal(JSON.stringify(staleCheck).includes('secret-at-other'), false);
+
+      await keyring.delete(ANTIGRAVITY_KEYRING_SERVICE, ANTIGRAVITY_KEYRING_ACCOUNT);
+      const signedOutReport = await runDoctor({
+        keyring,
+        switchHome,
+        env: { HOME: tmpRoot, USERPROFILE: tmpRoot },
+        detectProcesses: () => Promise.resolve([]),
+      });
+      const signedOutCheck = signedOutReport.checks.find((c) => c.id === 'legacy-cli-token-file');
+      assert.equal(signedOutCheck?.severity, 'warn');
+      assert.match(signedOutCheck?.summary ?? '', /no active session/i);
+    } finally {
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  void it('reports running agy-server with activeTurns and stop/restart guidance', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-switch-doc-srv-'));
+    try {
+      const switchHome = path.join(tmpRoot, 'switch-home');
+      const keyring = createMemoryKeyring();
+      const report = await runDoctor({
+        keyring,
+        switchHome,
+        env: { HOME: tmpRoot, USERPROFILE: tmpRoot },
+        detectProcesses: () =>
+          Promise.resolve([{ pid: 4321, kind: 'agy-server', command: '/usr/local/bin/agy', activeTurns: 2 }]),
+      });
+      const procCheck = report.checks.find((c) => c.id === 'running-processes');
+      assert.equal(procCheck?.severity, 'warn');
+      assert.match(procCheck?.summary ?? '', /background agy server/i);
+      assert.match(procCheck?.detail ?? '', /agy-server \(pid 4321, 2 active turns\)/);
+      assert.match(procCheck?.detail ?? '', /agy server stop.*agy server restart/i);
+    } finally {
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
 });

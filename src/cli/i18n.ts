@@ -32,6 +32,28 @@ export function formatAppRestartReason(
   return `请手动重启桌面端。系统提示：${reason}`;
 }
 
+export function formatServerRestartReason(
+  reason: string,
+  processes: readonly RunningProcessInfo[],
+  locale: CliLocale,
+): string {
+  if (locale === 'en') return reason;
+  if (reason === 'No running background agy server detected.' || reason === 'Background agy server is not running.') {
+    return '未检测到正在运行的后台 agy server。';
+  }
+  if (reason.startsWith('Could not verify whether background agy server has active turns')) {
+    return '无法确认后台 agy server 是否有活跃轮次，已跳过自动重启，请手动执行 "agy server restart --wait"。';
+  }
+  const activeTurnsMatch = /^Background agy server has (\d+) active turns?/i.exec(reason);
+  if (activeTurnsMatch?.[1] !== undefined) {
+    return `后台 agy server 当前有 ${activeTurnsMatch[1]} 个活跃轮次，已跳过自动重启以免打断任务，请稍后执行 "agy server restart --wait"。`;
+  }
+  if (!processes.some((p) => p.kind === 'agy-server')) {
+    return '未检测到正在运行的后台 agy server。';
+  }
+  return `请手动重启后台 agy server（agy server restart）。系统提示：${reason}`;
+}
+
 export interface QuotaMessages {
   readonly windowResetSuffix: string;
   readonly compactResetFull: string;
@@ -99,7 +121,9 @@ export interface TuiMessages {
   readonly tagVaulted: string;
   readonly tagUnsaved: string;
   readonly notSignedIn: string;
-  readonly processBoth: string;
+  readonly processAnd: string;
+  readonly processComma: string;
+  readonly processServerActive: (turns: number) => string;
   readonly processProbeUnknown: string;
   readonly processRunning: (procLabel: string) => string;
   readonly quotaRefreshing: string;
@@ -114,6 +138,7 @@ export interface TuiMessages {
   readonly footerUnsaved: (alias: string) => string;
   readonly confirmRunningTitle: (procLabel: string) => string;
   readonly confirmRunningHint: string;
+  readonly confirmRunningServerHint: string;
   readonly confirmAddRunningHint: string;
   readonly guidedAddTitle: string;
   readonly guidedAddAutoSaved: (alias: string) => string;
@@ -127,6 +152,8 @@ export interface TuiMessages {
   readonly footerRemoveConfirm: string;
   readonly footerRemoveKeep: string;
   readonly footerRunningApp: string;
+  readonly footerRunningServer: string;
+  readonly footerRunningBoth: string;
   readonly footerRunningCli: string;
   readonly footerAddRunning: string;
   readonly footerGuidedCancel: (previousLabel: string | null) => string;
@@ -167,6 +194,8 @@ export interface TuiMessages {
   readonly toastSynced: (alias: string) => string;
   readonly toastRestartedApp: string;
   readonly toastAppRestartReason: (reason: string) => string;
+  readonly toastRestartedServer: string;
+  readonly toastServerRestartReason: (reason: string) => string;
   readonly toastQuotaAccountChanged: string;
   readonly toastNoActiveSessionSave: string;
   readonly toastCancelledAddRestored: (alias: string) => string;
@@ -206,7 +235,9 @@ const EN_TUI: TuiMessages = {
   tagVaulted: ` ${GLYPH.dot} vaulted`,
   tagUnsaved: 'Unsaved',
   notSignedIn: 'Not signed in',
-  processBoth: 'Antigravity.app & agy CLI',
+  processAnd: ' & ',
+  processComma: ', ',
+  processServerActive: (turns) => `agy server (${turns} active ${turns === 1 ? 'turn' : 'turns'})`,
   processProbeUnknown: 'Antigravity process status unknown',
   processRunning: (procLabel) => `${procLabel} running`,
   quotaRefreshing: 'Refreshing via official agy usage...',
@@ -221,11 +252,12 @@ const EN_TUI: TuiMessages = {
   footerUnsaved: (alias) => `[Enter] Save as "${alias}" & switch  [Esc] Cancel`,
   confirmRunningTitle: (procLabel) => `${procLabel} is running`,
   confirmRunningHint: '(keeps old token until restarted)',
+  confirmRunningServerHint: '(background agy server keeps old token until stopped/restarted)',
   confirmAddRunningHint: '(guided add clears the active keyring slot while waiting)',
   guidedAddTitle: '2/3  Waiting for a new login',
   guidedAddAutoSaved: (alias) => `Auto-saved "${alias}" before signing out.`,
   guidedAddBackedUp: (label) => `Backed up "${label}" before signing out.`,
-  guidedAddInstructions: 'Sign in with agy in another terminal or use the Antigravity App.',
+  guidedAddInstructions: 'Run "agy login" in another terminal or sign in via the Antigravity App.',
   waitingForLogin: 'Waiting for login',
   resize: 'Enlarge terminal',
   toastKeptUnsaved: 'Cancelled add. Kept the new login unsaved. Press [s] to save.',
@@ -234,6 +266,8 @@ const EN_TUI: TuiMessages = {
   footerRemoveConfirm: '[y] Remove',
   footerRemoveKeep: '[n / Esc] Keep',
   footerRunningApp: '[Enter] Switch & restart App  [s] Switch only  [Esc] Cancel',
+  footerRunningServer: '[Enter] Switch & restart server  [s] Switch only  [Esc] Cancel',
+  footerRunningBoth: '[Enter] Switch & restart App/server  [s] Switch only  [Esc] Cancel',
   footerRunningCli: '[Enter] Switch only  [Esc] Cancel',
   footerAddRunning: '[Enter] Continue add  [Esc] Cancel',
   footerGuidedCancel: (previousLabel) =>
@@ -275,6 +309,8 @@ const EN_TUI: TuiMessages = {
   toastSynced: (alias) => `synced "${alias}"`,
   toastRestartedApp: 'restarted App',
   toastAppRestartReason: (reason) => `App restart · ${reason}`,
+  toastRestartedServer: 'restarted server',
+  toastServerRestartReason: (reason) => `Server restart · ${reason}`,
   toastQuotaAccountChanged: 'Active account changed. Refresh quota again.',
   toastNoActiveSessionSave: 'No active session in OS keyring. Sign in via official agy or App first.',
   toastCancelledAddRestored: (alias) => `Cancelled add ${GLYPH.dot} restored "${alias}".`,
@@ -303,6 +339,8 @@ const EN_TUI: TuiMessages = {
         return 'Verifying readback digest...';
       case 'restarting-app':
         return 'Gracefully restarting Antigravity desktop app...';
+      case 'restarting-server':
+        return 'Gracefully restarting background agy server...';
     }
   },
 };
@@ -329,7 +367,9 @@ const ZH_TUI: TuiMessages = {
   tagVaulted: ` ${GLYPH.dot} 已保存`,
   tagUnsaved: '未保存',
   notSignedIn: '未登录',
-  processBoth: 'Antigravity.app 与 agy CLI',
+  processAnd: ' 与 ',
+  processComma: '、',
+  processServerActive: (turns) => `agy server (${turns} 个活跃轮次)`,
   processProbeUnknown: '无法确认 Antigravity 进程状态',
   processRunning: (procLabel) => `${procLabel} 运行中`,
   quotaRefreshing: '正在通过官方 agy usage 刷新额度...',
@@ -344,11 +384,12 @@ const ZH_TUI: TuiMessages = {
   footerUnsaved: (alias) => `[Enter] 保存为 "${alias}" 并切换  [Esc] 取消`,
   confirmRunningTitle: (procLabel) => `${procLabel} 正在运行`,
   confirmRunningHint: '（重启前仍沿用旧 Token）',
+  confirmRunningServerHint: '（后台 agy server 需停止或重启才会加载新 Token）',
   confirmAddRunningHint: '（引导添加期间会暂时清空活跃钥匙串槽）',
   guidedAddTitle: '2/3  等待新账号登录',
   guidedAddAutoSaved: (alias) => `已自动保存原账号 "${alias}"。`,
   guidedAddBackedUp: (label) => `已备份原账号 "${label}"。`,
-  guidedAddInstructions: '请在另一个终端用 agy 登录，或在 Antigravity App 登录。',
+  guidedAddInstructions: '请在另一个终端运行 "agy login"，或在 Antigravity App 登录。',
   waitingForLogin: '等待登录',
   resize: '请放大终端',
   toastKeptUnsaved: '已取消添加。新登录已保留，尚未保存，按 [s] 保存。',
@@ -357,6 +398,8 @@ const ZH_TUI: TuiMessages = {
   footerRemoveConfirm: '[y] 删除',
   footerRemoveKeep: '[n / Esc] 保留',
   footerRunningApp: '[Enter] 切换并重启 App  [s] 仅切换  [Esc] 取消',
+  footerRunningServer: '[Enter] 切换并重启服务  [s] 仅切换  [Esc] 取消',
+  footerRunningBoth: '[Enter] 切换并重启 App 与服务  [s] 仅切换  [Esc] 取消',
   footerRunningCli: '[Enter] 仅切换  [Esc] 取消',
   footerAddRunning: '[Enter] 仍要继续  [Esc] 取消',
   footerGuidedCancel: (previousLabel) => `[Esc] 取消${previousLabel !== null ? `并尝试恢复 "${previousLabel}"` : ''}`,
@@ -397,6 +440,8 @@ const ZH_TUI: TuiMessages = {
   toastSynced: (alias) => `已同步 "${alias}"`,
   toastRestartedApp: '已重启 App',
   toastAppRestartReason: (reason) => `App 重启 · ${reason}`,
+  toastRestartedServer: '已重启服务',
+  toastServerRestartReason: (reason) => `服务重启 · ${reason}`,
   toastQuotaAccountChanged: '当前账号已变更，请重新刷新额度。',
   toastNoActiveSessionSave: '系统钥匙串中暂无活跃会话，请先通过官方 agy 或 App 登录。',
   toastCancelledAddRestored: (alias) => `已取消添加 ${GLYPH.dot} 已恢复 "${alias}"。`,
@@ -425,6 +470,8 @@ const ZH_TUI: TuiMessages = {
         return '正在回读校验摘要...';
       case 'restarting-app':
         return '正在优雅重启 Antigravity 桌面端...';
+      case 'restarting-server':
+        return '正在优雅重启后台 agy server...';
     }
   },
 };

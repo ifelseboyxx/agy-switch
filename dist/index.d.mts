@@ -1,4 +1,4 @@
-import type { AccountQuotaSnapshot, AccountSwitcherService, AntigravityProcessKind, CliRuntimeDeps, DecodedCredentialSummary, DoctorDeps, DoctorReport, KeyringBackend, LinuxKeyringOptions, MacosKeyringOptions, OfficialUsageOptions, ParsedCliArgs, PlatformKeyringOptions, ProcessDetectorOptions, ReadHudQuotaOptions, ResolvedQuotaBucket, RestartDesktopOptions, RestartDesktopResult, RunningProcessInfo, SwitcherServiceDeps, WindowsKeyringOptions } from "./types.mjs";
+import type { AccountQuotaSnapshot, AccountSwitcherService, AgyServerStatusSnapshot, AntigravityProcessKind, CliRuntimeDeps, DecodedCredentialSummary, DoctorDeps, DoctorReport, KeyringBackend, LinuxKeyringOptions, MacosKeyringOptions, OfficialUsageOptions, ParsedCliArgs, PlatformKeyringOptions, ProcessDetectorOptions, ReadHudQuotaOptions, ResolvedQuotaBucket, RestartDesktopOptions, RestartDesktopResult, RestartServerOptions, RestartServerResult, RunningProcessInfo, SwitcherServiceDeps, WindowsKeyringOptions } from "./types.mjs";
 export declare function parseCliArgs(argv: readonly string[]): ParsedCliArgs;
 export declare function runCli(argv: readonly string[], deps?: CliRuntimeDeps): Promise<number>;
 export declare const ANTIGRAVITY_KEYRING_ACCOUNT = "antigravity";
@@ -10,6 +10,7 @@ export declare function isSupportedNodeVersion(version: string): boolean;
 export declare function normalizeAlias(raw: string): string;
 export declare function normalizeEmail(raw: string | null | undefined): string | null;
 export declare function resolveCliCacheDir(env?: NodeJS.ProcessEnv): string;
+export declare function resolveCliServerMetadataPath(env?: NodeJS.ProcessEnv): string;
 export declare function resolveGeminiRoot(env?: NodeJS.ProcessEnv): string;
 export declare function resolveIndexPath(switchHome: string): string;
 export declare function resolveLegacyCliTokenPath(env?: NodeJS.ProcessEnv): string;
@@ -38,6 +39,8 @@ export declare function readVaultSecret(backend: KeyringBackend, vaultService: s
 export declare function writeVaultSecret(backend: KeyringBackend, vaultService: string, profileId: string, secret: string): Promise<void>;
 export declare function classifyProcessCommand(commandLine: string): AntigravityProcessKind | null;
 export declare function detectRunningAntigravityProcesses(options?: ProcessDetectorOptions): Promise<readonly RunningProcessInfo[]>;
+export declare function parseAgyServerStatusOutput(stdout: string): AgyServerStatusSnapshot;
+export declare function restartAgyServerGracefully(runningProcesses: readonly RunningProcessInfo[], options?: RestartServerOptions): Promise<RestartServerResult>;
 export declare function restartDesktopAppGracefully(runningProcesses: readonly RunningProcessInfo[], options?: RestartDesktopOptions): Promise<RestartDesktopResult>;
 export declare function runDoctor(deps: DoctorDeps): Promise<DoctorReport>;
 export declare function createAccountSwitcherService(deps: SwitcherServiceDeps): AccountSwitcherService;

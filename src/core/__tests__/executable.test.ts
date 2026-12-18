@@ -5,7 +5,13 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 
 import { defaultCommandRunner } from '../command-runner.ts';
-import { partitionPathEntries, resolveTrustedCommand, trustedSystemDirs } from '../executable.ts';
+import {
+  buildOfficialAgyCommand,
+  findOfficialAgyBinary,
+  partitionPathEntries,
+  resolveTrustedCommand,
+  trustedSystemDirs,
+} from '../executable.ts';
 
 const FAKE_HELPER = 'agy-switch-fake-helper';
 
@@ -83,6 +89,72 @@ void describe('trusted executable resolution', () => {
           (err: NodeJS.ErrnoException) => err.code === 'ENOENT',
         );
         assert.equal(fs.existsSync(marker), false);
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
+
+  void it('builds safe direct and Windows batch command specs for official agy CLI', () => {
+    assert.deepEqual(buildOfficialAgyCommand('/usr/local/bin/agy', ['server', 'status'], {}, 'darwin'), {
+      command: '/usr/local/bin/agy',
+      args: ['server', 'status'],
+    });
+    assert.deepEqual(buildOfficialAgyCommand('C:\\Tools\\agy.exe', ['server', 'status'], {}, 'win32'), {
+      command: 'C:\\Tools\\agy.exe',
+      args: ['server', 'status'],
+    });
+
+    assert.deepEqual(
+      buildOfficialAgyCommand(
+        'C:\\Tools\\agy.cmd',
+        ['server', 'status'],
+        { ComSpec: 'C:\\Windows\\System32\\cmd.exe' },
+        'win32',
+      ),
+      {
+        command: 'C:\\Windows\\System32\\cmd.exe',
+        args: ['/d', '/s', '/c', '""C:\\Tools\\agy.cmd" server status"'],
+        windowsVerbatimArguments: true,
+      },
+    );
+
+    assert.equal(
+      buildOfficialAgyCommand('C:\\Tools\\agy.bat', ['usage', '--json'], { ComSpec: 'C:\\evil\\not-cmd.exe' }, 'win32')
+        .command,
+      'cmd.exe',
+    );
+
+    assert.throws(
+      () => buildOfficialAgyCommand('C:\\bad&dir\\agy.cmd', ['server', 'status'], {}, 'win32'),
+      /unsafe Windows batch path/i,
+    );
+    assert.throws(
+      () => buildOfficialAgyCommand('C:\\Tools\\agy.cmd', ['server', 'status&calc'], {}, 'win32'),
+      /unsafe argument/i,
+    );
+    assert.throws(
+      () => buildOfficialAgyCommand('C:\\Tools\\agy.cmd', ['server', 'has space'], {}, 'win32'),
+      /unsafe argument/i,
+    );
+  });
+
+  void it(
+    'discovers official agy binary only from absolute PATH or ~/.local/bin',
+    { skip: process.platform === 'win32' },
+    () => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-switch-find-agy-'));
+      try {
+        const localBin = path.join(dir, '.local', 'bin');
+        fs.mkdirSync(localBin, { recursive: true });
+        const agyBin = path.join(localBin, 'agy');
+        fs.writeFileSync(agyBin, '#!/bin/sh\n', { mode: 0o755 });
+
+        assert.equal(findOfficialAgyBinary({ PATH: '', HOME: dir }, process.platform), agyBin);
+        assert.equal(
+          findOfficialAgyBinary({ PATH: '', HOME: path.relative(process.cwd(), dir) }, process.platform),
+          null,
+        );
       } finally {
         fs.rmSync(dir, { recursive: true, force: true });
       }

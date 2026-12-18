@@ -2,12 +2,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { nonEmptyStr } from './guards.ts';
+import { resolveHomeDir } from './paths.ts';
 
 const DEFAULT_WINDOWS_ROOT = 'C:\\Windows';
 // Supported Windows versions always install into <drive>:\Windows; any other SystemRoot is treated as tampered.
 const WINDOWS_SYSTEM_ROOT_RE = /^[A-Za-z]:\\Windows$/i;
 // Root-relative (\tools) and drive-relative (D:tools) paths depend on the current drive or directory.
 const WINDOWS_FULLY_QUALIFIED_RE = /^(?:[A-Za-z]:[\\/]|\\\\[^\\/])/;
+const UNSAFE_WINDOWS_BATCH_PATH_RE = /["\r\n&|<>^%!]/;
+const SAFE_WINDOWS_BATCH_ARG_RE = /^[A-Za-z0-9._:=/-]+$/;
 // macOS /usr/local/bin is user-writable under Intel Homebrew, so it is not a system dir there.
 const POSIX_SYSTEM_DIRS: Readonly<Record<string, readonly string[]>> = {
   darwin: ['/usr/bin', '/bin', '/usr/sbin', '/sbin'],
@@ -79,4 +82,60 @@ export function resolveTrustedCommand(name: string, env: NodeJS.ProcessEnv, plat
     [fileName],
     platform,
   );
+}
+
+export function findOfficialAgyBinary(
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+): string | null {
+  const dirs = [...partitionPathEntries(env, platform).trusted];
+  const home = resolveHomeDir(env);
+  if (platform !== 'win32' && isFullyQualifiedPath(home, platform)) {
+    const localBin = path.join(home, '.local', 'bin');
+    if (!dirs.includes(localBin)) {
+      dirs.push(localBin);
+    }
+  }
+  const names = platform === 'win32' ? ['agy.exe', 'agy.cmd', 'agy.bat', 'agy'] : ['agy'];
+  return findExecutableInDirs(dirs, names, platform);
+}
+
+export interface OfficialAgyCommandSpec {
+  readonly command: string;
+  readonly args: readonly string[];
+  readonly windowsVerbatimArguments?: boolean;
+}
+
+export function buildOfficialAgyCommand(
+  binPath: string,
+  agyArgs: readonly string[],
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+): OfficialAgyCommandSpec {
+  const isWindowsBatch = platform === 'win32' && /\.(?:cmd|bat)$/i.test(binPath);
+  if (!isWindowsBatch) {
+    return { command: binPath, args: [...agyArgs] };
+  }
+  if (UNSAFE_WINDOWS_BATCH_PATH_RE.test(binPath)) {
+    throw new Error('Refusing to invoke unsafe Windows batch path for official "agy" CLI.');
+  }
+  for (const arg of agyArgs) {
+    if (!SAFE_WINDOWS_BATCH_ARG_RE.test(arg)) {
+      throw new Error('Refusing to pass unsafe argument to Windows batch shim for official "agy" CLI.');
+    }
+  }
+  const rawComSpec = nonEmptyStr(env.ComSpec);
+  const safeComSpec =
+    rawComSpec !== undefined &&
+    isFullyQualifiedPath(rawComSpec, 'win32') &&
+    !UNSAFE_WINDOWS_BATCH_PATH_RE.test(rawComSpec) &&
+    path.win32.basename(rawComSpec).toLowerCase() === 'cmd.exe'
+      ? rawComSpec
+      : 'cmd.exe';
+  const joinedArgs = agyArgs.length > 0 ? ` ${agyArgs.join(' ')}` : '';
+  return {
+    command: safeComSpec,
+    args: ['/d', '/s', '/c', `""${binPath}"${joinedArgs}"`],
+    windowsVerbatimArguments: true,
+  };
 }

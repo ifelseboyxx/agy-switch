@@ -171,6 +171,12 @@ void describe('AccountSwitcherService', () => {
         { pid: 4321, kind: 'antigravity-app', command: '/Applications/Antigravity.app/Contents/MacOS/Antigravity' },
       ];
       await assert.rejects(() => svc.switchAccount('bob'), /while Antigravity is running/i);
+
+      running = [{ pid: 5555, kind: 'agy-server', command: '/usr/local/bin/agy', activeTurns: 2 }];
+      await assert.rejects(
+        () => svc.switchAccount('bob'),
+        /agy-server \(pid 5555, 2 active turns\).*agy server stop.*agy server restart/i,
+      );
     } finally {
       fs.rmSync(home, { recursive: true, force: true });
     }
@@ -205,7 +211,64 @@ void describe('AccountSwitcherService', () => {
       const res = await svc.switchAccount('alice', { force: true, restartApp: true });
       assert.equal(res.changed, true);
       assert.equal(res.appRestarted, true);
+      assert.equal(res.serverRestarted, false);
       assert.equal(restartCalled, true);
+    } finally {
+      fs.rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  void it('restarts background agy server gracefully and keeps committed switch if restart fails or throws', async () => {
+    const home = makeTempHome();
+    try {
+      const keyring = createMemoryKeyring();
+      const blobA = makeBlob('alice@example.com', 'at-a', 'rt-a');
+      const blobB = makeBlob('bob@example.com', 'at-b', 'rt-b');
+      let running: RunningProcessInfo[] = [
+        { pid: 5555, kind: 'agy-server', command: '/usr/local/bin/agy', activeTurns: 0 },
+      ];
+      let restartBehavior: 'ok' | 'throw' = 'ok';
+      let calls = 0;
+      const phases: string[] = [];
+
+      const svc = createAccountSwitcherService({
+        keyring,
+        switchHome: home,
+        detectProcesses: () => Promise.resolve(running),
+        restartAgyServer: () => {
+          calls += 1;
+          if (restartBehavior === 'throw') return Promise.reject(new Error('agy ENOENT'));
+          return Promise.resolve({ restarted: true });
+        },
+      });
+
+      await keyring.set(ANTIGRAVITY_KEYRING_SERVICE, ANTIGRAVITY_KEYRING_ACCOUNT, blobA);
+      await svc.saveCurrentAccount({ alias: 'alice' });
+      await keyring.set(ANTIGRAVITY_KEYRING_SERVICE, ANTIGRAVITY_KEYRING_ACCOUNT, blobB);
+      await svc.saveCurrentAccount({ alias: 'bob' });
+
+      const okRes = await svc.switchAccount('alice', {
+        force: true,
+        restartServer: true,
+        onPhase: (phase) => phases.push(phase),
+      });
+      assert.equal(okRes.changed, true);
+      assert.equal(okRes.serverRestarted, true);
+      assert.equal(okRes.serverRestartReason, undefined);
+      assert.equal(calls, 1);
+      assert.equal(phases.includes('restarting-server'), true);
+
+      restartBehavior = 'throw';
+      const errRes = await svc.switchAccount('bob', { force: true, restartServer: true });
+      assert.equal(errRes.changed, true);
+      assert.equal(errRes.serverRestarted, false);
+      assert.match(errRes.serverRestartReason ?? '', /agy ENOENT/);
+      assert.equal((await svc.getCurrentStatus()).matchedAccount?.alias, 'bob');
+
+      running = [];
+      const noneRes = await svc.switchAccount('alice', { force: true, restartServer: true });
+      assert.equal(noneRes.serverRestarted, false);
+      assert.match(noneRes.serverRestartReason ?? '', /No running background agy server/i);
     } finally {
       fs.rmSync(home, { recursive: true, force: true });
     }

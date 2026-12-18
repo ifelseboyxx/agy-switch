@@ -125,15 +125,31 @@ export async function detectAndCheckProcessGuard(
   return running;
 }
 
+export function formatRunningProcessList(running: readonly RunningProcessInfo[]): string {
+  return running
+    .map((p) => {
+      const turns =
+        p.activeTurns !== undefined && p.activeTurns > 0
+          ? `, ${p.activeTurns} active ${p.activeTurns === 1 ? 'turn' : 'turns'}`
+          : '';
+      return `${p.kind} (pid ${p.pid}${turns})`;
+    })
+    .join(', ');
+}
+
 export async function checkProcessGuard(
   running: readonly RunningProcessInfo[],
   options: SwitchAccountOptions,
 ): Promise<void> {
   if (running.length === 0 || options.force === true) return;
-  const summary = running.map((p) => `${p.kind} (pid ${p.pid})`).join(', ');
+  const summary = formatRunningProcessList(running);
+  const hasServer = running.some((p) => p.kind === 'agy-server');
+  const promptMessage = hasServer
+    ? `Active Antigravity process detected: ${summary}. Background "agy server" keeps its loaded token until stopped or restarted ("agy server stop" / "agy server restart"); close active sessions as well.`
+    : `Active Antigravity process detected: ${summary}. Active sessions will not pick up the new account until restarted.`;
   const prompt: SwitchGuardPrompt = {
     reason: 'running-processes',
-    message: `Active Antigravity process detected: ${summary}. Active sessions will not pick up the new account until restarted.`,
+    message: promptMessage,
     processes: running,
   };
   if (options.confirmProceed !== undefined) {
@@ -146,10 +162,10 @@ export async function checkProcessGuard(
     }
     return;
   }
-  throw new AccountError(
-    { code: 'process-running', detail: summary },
-    `Refused to modify credentials while Antigravity is running (${summary}). Close active sessions first or pass --force.`,
-  );
+  const refusedMessage = hasServer
+    ? `Refused to modify credentials while Antigravity is running (${summary}). Stop or restart background "agy server" ("agy server stop" / "agy server restart"), close active sessions, or pass --force.`
+    : `Refused to modify credentials while Antigravity is running (${summary}). Close active sessions first or pass --force.`;
+  throw new AccountError({ code: 'process-running', detail: summary, hasServer }, refusedMessage);
 }
 
 export async function checkUnsavedActiveGuard(

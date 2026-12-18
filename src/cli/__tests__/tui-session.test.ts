@@ -26,17 +26,24 @@ interface Session {
   readonly press: (key: string) => Promise<string>;
   readonly nextFrame: () => Promise<string>;
   readonly openDesktop: () => void;
+  readonly setRunning: (procs: readonly RunningProcessInfo[]) => void;
+  readonly getServerRestartCalls: () => number;
 }
 
 async function withSession(check: (session: Session) => Promise<void>): Promise<void> {
   const switchHome = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-switch-tui-session-'));
   const keyring = createMemoryKeyring();
   let runningProcesses: readonly RunningProcessInfo[] = [];
+  let serverRestartCalls = 0;
   const service = createAccountSwitcherService({
     keyring,
     switchHome,
     detectProcesses: () => Promise.resolve(runningProcesses),
     restartDesktopApp: () => Promise.resolve({ restarted: false, reason: 'Reopen manually.' }),
+    restartAgyServer: () => {
+      serverRestartCalls += 1;
+      return Promise.resolve({ restarted: true });
+    },
     readPassiveQuota: () => null,
     isOfficialCliAvailable: () => true,
     fetchOfficialUsage: () =>
@@ -57,6 +64,12 @@ async function withSession(check: (session: Session) => Promise<void>): Promise<
       service,
       openDesktop() {
         runningProcesses = [{ kind: 'antigravity-app', pid: 123, command: 'Antigravity' }];
+      },
+      setRunning(procs) {
+        runningProcesses = procs;
+      },
+      getServerRestartCalls() {
+        return serverRestartCalls;
       },
       signIn: (name) =>
         keyring.set(
@@ -396,4 +409,34 @@ void it('explains how to check the current login after a failed restore', () =>
     assert.match(failure, /恢复.*agy-switch current/);
     assert.match(failure, /EACCES/);
     assert.doesNotMatch(failure, /private|已恢复/);
+  }));
+
+void it('restarts idle agy server on Enter, skips on s, and never auto-restarts when turns are active', () =>
+  withSession(async ({ signIn, service, start, press, setRunning, getServerRestartCalls }) => {
+    await signIn('work');
+    await service.saveCurrentAccount({ alias: 'work' });
+    await signIn('personal');
+    await service.saveCurrentAccount({ alias: 'personal' });
+
+    setRunning([{ kind: 'agy-server', pid: 500, command: '/usr/local/bin/agy', activeTurns: 0 }]);
+    await start('zh');
+    await press('1');
+    const promptIdle = await press('\r');
+    assert.match(promptIdle, /\[Enter\] 切换并重启服务/);
+    const switched = await press('\r');
+    assert.match(switched, /已重启服务/);
+    assert.equal(getServerRestartCalls(), 1);
+
+    await press('2');
+    await press('\r');
+    await press('s');
+    assert.equal(getServerRestartCalls(), 1);
+
+    setRunning([{ kind: 'agy-server', pid: 500, command: '/usr/local/bin/agy', activeTurns: 2 }]);
+    await press('1');
+    const promptBusy = await press('\r');
+    assert.match(promptBusy, /\[Enter\] 仅切换/);
+    await press('\r');
+    assert.equal(getServerRestartCalls(), 1);
+    assert.equal((await service.getCurrentStatus()).matchedAccount?.alias, 'work');
   }));

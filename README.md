@@ -47,7 +47,7 @@ Account switching happens locally. Manual quota refresh runs `agy usage`, which 
 | **Binary patching / `state.vscdb` / `machineId` spoofing** | **None** — never modifies binaries, SQLite DBs, or device IDs | Patches binaries, injects protobuf into `state.vscdb`, spoofs IDs |
 | **Where tokens live** | **OS Native Keyring only** (`agy-switch-vault`); **0 tokens on disk** | Plaintext JSON / `.token` files in `~` or custom SQLite |
 | **Secret handling in subprocesses** | **stdin-only** (`security -i`, `secret-tool`, PowerShell P/Invoke) | Passes `-w <token>` in CLI args (visible to `ps aux`) |
-| **Running process handling** | Detects `agy` / `Antigravity.app`, confirms, graceful restart only (**never force-killed**) | Hard `pkill -9` / `taskkill /F` risking state corruption |
+| **Running process handling** | Detects `agy` CLI / `agy server` / `Antigravity.app`, confirms, graceful restart only (**never force-killed**) | Hard `pkill -9` / `taskkill /F` risking state corruption |
 | **Outgoing refreshed tokens** | **Auto-synced back to vault** before every switch + readback SHA-256 verification + attempted rollback on write or verification failure | Overwrites active slot, silently losing refreshed tokens |
 | **Supply chain** | **0 third-party runtime dependencies** (single auditable `dist/cli.mjs`) | Dozens of transitive npm/Cargo/Electron packages |
 
@@ -163,15 +163,15 @@ Run `agy-switch` with no arguments to open the **zero-flicker interactive TUI** 
 - **One-keystroke flip-back**: Run `agy-switch -` from any shell (just like `cd -` / `git checkout -`) or press `u` in the TUI to return to the previous saved account, even after reopening the TUI or renaming the account.
 - **Masked by default**. The TUI shows email addresses as `al***@example.com`. Press `i` to show the selected account's full address, and `i` or Esc to hide it. Esc closes details first, then cancels a quota refresh, then quits. `list` and `current` print full addresses.
 - **First sign-in**. After signing in through the official agy CLI or Antigravity App, press `s` in the open TUI. Check the suggested alias and press Enter to save. No manual refresh is needed.
-- **Guided sign-in**. Press `a` to back up the current login and clear the active slot. Sign in using another terminal or the App, then confirm the detected account and alias. Press Esc to cancel. If the slot is empty, the tool tries to restore the previous account. If you already signed in, it keeps that login and tells you whether to save it.
-- **Switch confirmation**. Check the source and destination, for example `personal -> work`. Enter saves an unsaved login before switching. To switch without saving it, run `agy-switch use <alias> --discard-unsaved`. If the App is running, Enter requests a restart and `s` switches without restarting. Enter on the active account re-reads its status.
+- **Guided sign-in**. Press `a` to back up the current login and clear the active slot. Run `agy login` in another terminal or sign in via the App, then confirm the detected account and alias. Press Esc to cancel. If the slot is empty, the tool tries to restore the previous account. If you already signed in, it keeps that login and tells you whether to save it.
+- **Switch confirmation**. Check the source and destination, for example `personal -> work`. Enter saves an unsaved login before switching. To switch without saving it, run `agy-switch use <alias> --discard-unsaved`. If the App or an idle background `agy server` is running, Enter requests a graceful restart and `s` switches without restarting; busy `agy server` sessions with active turns are never interrupted. Enter on the active account re-reads its status.
 - **Alias input**. An alias that is too long or contains unsupported characters shows an error under the prompt, and Enter stays disabled until you fix it.
 - **Small terminals**. The list scrolls to the selected account. Removing a backup requires `y` and leaves the active login intact. If the confirmation cannot fit, enlarge the terminal to continue or press Esc to cancel.
 
 ### Quick Start
 
 ```bash
-# 1. Sign in via official agy CLI or Antigravity App, then archive your first account
+# 1. Sign in via official "agy login" or Antigravity App, then archive your first account
 agy-switch save work
 
 # 2. Add a second account via guided official login (auto-protects & auto-detects)
@@ -181,6 +181,7 @@ agy-switch add personal
 agy-switch
 agy-switch -
 agy-switch use work --restart-app
+agy-switch use work --restart-server
 ```
 
 ## Commands
@@ -198,7 +199,7 @@ agy-switch use work --restart-app
 | `agy-switch rename <target> <new>` | `mv` | Rename an account alias without touching credentials |
 | `agy-switch remove <target>` | `rm`, `delete` | Delete an account from OS keyring vault (confirms on TTY; keeps active login intact) |
 | `agy-switch logout` | — | Clear active `gemini:antigravity` session from OS keyring |
-| `agy-switch doctor [--json]` | — | Read-only audit of Node runtime, OS keyring health, vault parity, and legacy files |
+| `agy-switch doctor [--json]` | — | Read-only audit of Node runtime, OS keyring health, vault parity, running processes (including `agy server`), and plaintext token files |
 
 <details>
 <summary><strong>Flags, environment variables &amp; development</strong></summary>
@@ -207,9 +208,10 @@ agy-switch use work --restart-app
 
 - `-l, --lang <en|zh>`: UI language for TUI and CLI output (default: `en`; e.g. `agy-switch --lang zh`)
 - `-a, --alias <name>`: Explicit alias for `save` / `add`
-- `-f, --force`: Bypass running-process guard (or interactive `remove` prompt)
+- `-f, --force`: Bypass running-process guard (`agy` CLI / `agy server` / `Antigravity.app`) or interactive `remove` prompt
 - `--discard-unsaved`: Allow switching or logging out when the current session is unsaved
 - `--restart-app`: Gracefully quit and relaunch Antigravity desktop app on macOS/Linux (closes gracefully on Windows; reopen from Start Menu)
+- `--restart-server`: Gracefully restart an idle background `agy server` via official `agy server restart` (skips when active turns are running or cannot be verified)
 - `--quota`: Refresh live quota for the active account via official `agy usage --json` (`current` / `use`)
 - `--json`: Machine-readable JSON output (never includes raw tokens)
 - `--no-color`: Disable ANSI colors and animations

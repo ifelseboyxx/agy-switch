@@ -10,6 +10,7 @@ export {
 export { isSupportedNodeVersion, normalizeAlias, normalizeEmail } from './core/guards.ts';
 export {
   resolveCliCacheDir,
+  resolveCliServerMetadataPath,
   resolveGeminiRoot,
   resolveIndexPath,
   resolveLegacyCliTokenPath,
@@ -34,8 +35,12 @@ export {
   readVaultSecret,
   writeVaultSecret,
 } from './keyring/index.ts';
-export { classifyProcessCommand, detectRunningAntigravityProcesses } from './process/detector.ts';
-export { restartDesktopAppGracefully } from './process/restart.ts';
+export {
+  classifyProcessCommand,
+  detectRunningAntigravityProcesses,
+  parseAgyServerStatusOutput,
+} from './process/detector.ts';
+export { restartAgyServerGracefully, restartDesktopAppGracefully } from './process/restart.ts';
 export { runDoctor } from './service/doctor.ts';
 export { createAccountSwitcherService } from './service/switcher.ts';
 export type * from './types.ts';

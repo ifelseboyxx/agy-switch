@@ -1,14 +1,22 @@
 import { spawn } from 'node:child_process';
 
 import { defaultCommandRunner } from '../core/command-runner.ts';
-import { resolveTrustedCommand } from '../core/executable.ts';
+import { buildOfficialAgyCommand, findOfficialAgyBinary, resolveTrustedCommand } from '../core/executable.ts';
 import { sanitizeDiagnosticText } from '../core/guards.ts';
-import type { LinuxRelaunchResult, RestartDesktopOptions, RestartDesktopResult, RunningProcessInfo } from '../types.ts';
+import type {
+  LinuxRelaunchResult,
+  RestartDesktopOptions,
+  RestartDesktopResult,
+  RestartServerOptions,
+  RestartServerResult,
+  RunningProcessInfo,
+} from '../types.ts';
 import { detectRunningAntigravityProcesses } from './detector.ts';
 
 const GRACEFUL_WAIT_MS = 5000;
 const POLL_INTERVAL_MS = 250;
 const RELAUNCH_TIMEOUT_MS = 4000;
+const SERVER_RESTART_TIMEOUT_MS = 15_000;
 
 type BoundedDetectFn = (options?: { readonly timeoutMs?: number }) => Promise<readonly RunningProcessInfo[]>;
 
@@ -102,7 +110,13 @@ export async function restartDesktopAppGracefully(
   const deadline = Date.now() + waitMs;
   const detect: BoundedDetectFn =
     options.detectProcesses ??
-    ((detectOpts) => detectRunningAntigravityProcesses({ platform, runCommand, timeoutMs: detectOpts?.timeoutMs }));
+    ((detectOpts) =>
+      detectRunningAntigravityProcesses({
+        platform,
+        runCommand,
+        timeoutMs: detectOpts?.timeoutMs,
+        probeServerStatus: false,
+      }));
 
   if (platform === 'darwin') {
     const quitBudget = remainingBudgetMs(deadline);
@@ -181,4 +195,63 @@ export async function restartDesktopAppGracefully(
     };
   }
   return { restarted: false, reason: 'Closed Antigravity desktop app gracefully; please reopen it from Start Menu.' };
+}
+
+export async function restartAgyServerGracefully(
+  runningProcesses: readonly RunningProcessInfo[],
+  options: RestartServerOptions = {},
+): Promise<RestartServerResult> {
+  const serverProcs = runningProcesses.filter((proc) => proc.kind === 'agy-server');
+  if (serverProcs.length === 0) {
+    return { restarted: false, reason: 'Background agy server is not running.' };
+  }
+
+  const activeTurns = serverProcs.reduce(
+    (sum, proc) => sum + (proc.activeTurns !== undefined && proc.activeTurns > 0 ? proc.activeTurns : 0),
+    0,
+  );
+  if (activeTurns > 0) {
+    return {
+      restarted: false,
+      reason: `Background agy server has ${activeTurns} active ${activeTurns === 1 ? 'turn' : 'turns'}; skipped automatic restart to avoid interrupting running work. Run "agy server restart --wait" when ready.`,
+    };
+  }
+  if (serverProcs.some((proc) => proc.activeTurns === undefined)) {
+    return {
+      restarted: false,
+      reason:
+        'Could not verify whether background agy server has active turns; skipped automatic restart. Run "agy server restart --wait" manually.',
+    };
+  }
+
+  const env = options.env ?? process.env;
+  const platform = options.platform ?? process.platform;
+  const runCommand = options.runCommand ?? defaultCommandRunner;
+  const timeoutMs = Math.max(1, options.timeoutMs ?? SERVER_RESTART_TIMEOUT_MS);
+
+  const binPath = findOfficialAgyBinary(env, platform);
+  if (binPath === null) {
+    return {
+      restarted: false,
+      reason: 'Official "agy" CLI not found on PATH; run "agy server restart" manually.',
+    };
+  }
+
+  try {
+    const spec = buildOfficialAgyCommand(binPath, ['server', 'restart'], env, platform);
+    const res = await runCommand(spec.command, spec.args, {
+      env,
+      timeoutMs,
+      ...(spec.windowsVerbatimArguments === true ? { windowsVerbatimArguments: true } : {}),
+    });
+    if (res.code !== 0) {
+      const rawOutput = res.stderr.trim().length > 0 ? res.stderr : res.stdout;
+      const detail = sanitizeDiagnosticText(rawOutput, `exit ${res.code}`);
+      return { restarted: false, reason: `Failed to restart background agy server: ${detail}` };
+    }
+    return { restarted: true, reason: 'Gracefully restarted background agy server.' };
+  } catch (err: unknown) {
+    const detail = sanitizeDiagnosticText(err instanceof Error ? err.message : String(err), 'restart failed');
+    return { restarted: false, reason: `Failed to restart background agy server: ${detail}` };
+  }
 }

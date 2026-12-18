@@ -47,7 +47,7 @@
 | **二进制补丁 / `state.vscdb` / 设备指纹** | **无**——绝不改二进制、不写 `state.vscdb`、不伪造 `machineId` | 打二进制补丁、注入 protobuf、伪造机器指纹 |
 | **凭据存储位置** | **仅存系统原生钥匙串**（`agy-switch-vault`），**磁盘零 Token** | 明文 JSON / `.token` 落在 `~` 目录或私有数据库 |
 | **子进程传参防护** | **全程 stdin 管道**（`security -i` / `secret-tool` / PowerShell P/Invoke） | 命令行 `-w <token>` 传参（`ps aux` 直接可见） |
-| **运行中进程处理** | 检测 `agy` / `Antigravity.app` 并提示确认，仅优雅重启（**绝不强杀**） | 直接 `pkill -9` / `taskkill /F` 易损毁状态 |
+| **运行中进程处理** | 检测 `agy` CLI / `agy server` / `Antigravity.app` 并提示确认，仅优雅重启（**绝不强杀**） | 直接 `pkill -9` / `taskkill /F` 易损毁状态 |
 | **旧号刷新 Token 保护** | 切号前**自动回存刷新后的旧号凭据** + 回读 SHA-256 校验 + 写入或校验失败时尝试回滚 | 直接覆盖活跃槽，静默丢掉刷新后的 Token |
 | **第三方供应链依赖** | **0 运行时依赖**（单文件可审计产物 `dist/cli.mjs`） | 数十至上百个第三方 npm / Cargo / Electron 依赖 |
 
@@ -163,15 +163,15 @@ npm install -g github:ifelseboyxx/agy-switch
 - **一键切回上个账号**：在任意终端输入 `agy-switch -`（如同 `cd -` / `git checkout -`），或在面板内按 `u` 切回上一个已保存的账号。重新打开面板或重命名账号后也能切回。
 - **默认打码**。面板中的邮箱显示为 `al***@example.com`。按 `i` 查看选中账号的完整邮箱，再按 `i` 或 Esc 收起。Esc 依次关闭详情、取消额度刷新、退出面板。`list` 和 `current` 命令输出完整邮箱。
 - **首次保存**。在官方 agy CLI 或 Antigravity App 登录后，回到已打开的面板按 `s`，核对别名后按 Enter 保存，无需手动刷新。
-- **添加账号**。按 `a` 备份当前登录并清空活跃槽，在另一个终端或 App 登录，再核对检测到的账号和别名。按 Esc 取消时，如果活跃槽仍为空，工具会尝试恢复原账号。如果已登录新账号，工具会保留新登录，并提示是否需要保存。
-- **确认切换**。先核对切换方向，例如 `personal -> work`。如果当前登录尚未保存，按 Enter 会先保存再切换；不保存直接切换请执行 `agy-switch use <别名> --discard-unsaved`。若 App 正在运行，按 Enter 会请求重启，按 `s` 则仅切换账号。在当前账号上按 Enter 会重新读取登录状态。
+- **添加账号**。按 `a` 备份当前登录并清空活跃槽，在另一个终端运行 `agy login` 或在 App 登录，再核对检测到的账号和别名。按 Esc 取消时，如果活跃槽仍为空，工具会尝试恢复原账号。如果已登录新账号，工具会保留新登录，并提示是否需要保存。
+- **确认切换**。先核对切换方向，例如 `personal -> work`。如果当前登录尚未保存，按 Enter 会先保存再切换；不保存直接切换请执行 `agy-switch use <别名> --discard-unsaved`。若 App 或空闲的后台 `agy server` 正在运行，按 Enter 会请求优雅重启，按 `s` 则仅切换账号；有活跃轮次的后台服务不会被自动打断。在当前账号上按 Enter 会重新读取登录状态。
 - **别名输入**。别名过长或含不支持的字符时，提示框下方会直接显示错误，修正前按 Enter 不会提交。
 - **小窗口操作**。用方向键或数字键 `1-9` 选择账号，列表随光标滚动。删除备份需要按 `y` 确认，当前登录不受影响。窗口放不下完整确认内容时，请放大终端后继续，或按 Esc 取消。
 
 ### 日常上手 3 步
 
 ```bash
-# 1. 先在官方 agy CLI 或 Antigravity App 登录第一个账号，归档保存
+# 1. 先在官方 "agy login" 或 Antigravity App 登录第一个账号，归档保存
 agy-switch save work
 
 # 2. 通过引导流程添加第二个账号（自动保护旧号、自动侦测新登录）
@@ -181,6 +181,7 @@ agy-switch add personal
 agy-switch
 agy-switch -
 agy-switch use work --restart-app
+agy-switch use work --restart-server
 ```
 
 ## 命令一览
@@ -198,7 +199,7 @@ agy-switch use work --restart-app
 | `agy-switch rename <target> <new>` | `mv` | 重命名账号别名，不触碰凭据本身 |
 | `agy-switch remove <target>` | `rm`, `delete` | 从系统钥匙串 Vault 删除账号（交互终端需二次确认，不退出当前登录态） |
 | `agy-switch logout` | — | 清空系统钥匙串中的当前活跃 `gemini:antigravity` 会话 |
-| `agy-switch doctor [--json]` | — | 只读体检运行环境、系统钥匙串健康度、Vault 一致性与遗留明文文件冲突 |
+| `agy-switch doctor [--json]` | — | 只读体检运行环境、系统钥匙串健康度、Vault 一致性、运行进程（含后台 `agy server`）与明文 Token 文件冲突 |
 
 <details>
 <summary><strong>参数、环境变量与本地开发</strong></summary>
@@ -207,9 +208,10 @@ agy-switch use work --restart-app
 
 - `-l, --lang <en|zh>`：设置 TUI 与命令行界面语言（默认英文 `en`，传入 `--lang zh` 或 `-l zh` 开启中文界面）
 - `-a, --alias <name>`：为 `save` / `add` 指定别名
-- `-f, --force`：忽略正在运行的 `agy` / `Antigravity.app` 进程拦截（或跳过交互式 `remove` 确认）
+- `-f, --force`：忽略正在运行的 `agy` CLI / `agy server` / `Antigravity.app` 进程拦截（或跳过交互式 `remove` 确认）
 - `--discard-unsaved`：允许在当前会话未保存时直接切换或登出
 - `--restart-app`：切换后在 macOS/Linux 上优雅重启 Antigravity 桌面端，在 Windows 上优雅关闭（需从开始菜单重新打开；绝不使用强杀）
+- `--restart-server`：切换后通过官方 `agy server restart` 优雅重启空闲的后台 `agy server`（存在活跃轮次或无法确认轮次状态时自动跳过，不打断运行中的任务）
 - `--quota`：在 `current` / `use` 时通过官方 `agy usage --json` 实时刷新当前活跃账号额度
 - `--json`：输出结构化 JSON（永不含原始 Token）
 - `--no-color`：关闭 ANSI 颜色与动态效果

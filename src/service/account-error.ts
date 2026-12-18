@@ -13,7 +13,8 @@ type AccountIssue =
       readonly alias: string;
     }
   | { readonly code: 'account-missing'; readonly query: string; readonly suggestion: string | undefined }
-  | { readonly code: 'process-probe' | 'process-running' | 'unsaved'; readonly detail: string }
+  | { readonly code: 'process-probe' | 'unsaved'; readonly detail: string }
+  | { readonly code: 'process-running'; readonly detail: string; readonly hasServer?: boolean }
   | { readonly code: 'session-changed' | 'no-session' | 'no-previous' | 'alias-exhausted' }
   | { readonly code: 'probe-cancelled' | 'running-cancelled' | 'unsaved-cancelled' }
   | { readonly code: 'rollback-failed'; readonly sessionChanged: boolean; readonly detail: string }

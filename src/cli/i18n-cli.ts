@@ -32,7 +32,8 @@ export interface CliMessages {
   readonly switchAutoSavedUnsaved: (alias: string) => string;
   readonly switchAutoSyncedPrev: (alias: string) => string;
   readonly switchRestartedApp: string;
-  readonly switchRunningProcs: (kinds: string) => string;
+  readonly switchRestartedServer: string;
+  readonly switchRunningProcs: (kinds: string, hasServer?: boolean) => string;
   readonly switchQuotaRefreshFailed: (detail: string) => string;
   readonly renameResult: (fromAlias: string, toAlias: string) => string;
   readonly removeResult: (label: string) => string;
@@ -95,6 +96,7 @@ const EN_FLAG_ROWS: readonly (readonly [string, string])[] = [
   ['-f, --force', 'Bypass running-process guard (or remove prompt)'],
   ['    --discard-unsaved', 'Allow switching/logging out without saving an unsaved session'],
   ['    --restart-app', 'Gracefully quit & relaunch Antigravity desktop app (macOS/Linux; close-only on Windows)'],
+  ['    --restart-server', 'Gracefully restart idle background agy server via official "agy server restart"'],
   ['    --quota', 'Refresh live active-account quota via official agy usage (current/use)'],
   ['    --json', 'Emit machine-readable JSON (never includes secrets)'],
   ['    --no-color', 'Disable ANSI colors and animations'],
@@ -123,6 +125,7 @@ const ZH_FLAG_ROWS: readonly (readonly [string, string])[] = [
   ['-f, --force', '忽略运行中进程提醒（或跳过 remove 交互确认）'],
   ['    --discard-unsaved', '允许在当前会话未保存时直接切换或登出'],
   ['    --restart-app', '切换后优雅重启 Antigravity 桌面端（macOS/Linux 自动重启，Windows 仅优雅关闭）'],
+  ['    --restart-server', '切换后通过官方 "agy server restart" 优雅重启空闲的后台 agy server'],
   ['    --quota', '在 current/use 时通过官方 agy usage 刷新实时额度'],
   ['    --json', '输出结构化 JSON（永不含敏感凭据）'],
   ['    --no-color', '关闭 ANSI 颜色与动效'],
@@ -167,8 +170,11 @@ const EN_CLI: CliMessages = {
   switchAutoSavedUnsaved: (alias) => `  Auto-saved previous unsaved session as "${alias}" in OS keyring vault.`,
   switchAutoSyncedPrev: (alias) => `  Auto-synced refreshed token for "${alias}" before switching.`,
   switchRestartedApp: '  Gracefully restarted Antigravity desktop app.',
-  switchRunningProcs: (kinds) =>
-    `Running processes detected (${kinds}); restart active sessions to pick up the new account.`,
+  switchRestartedServer: '  Gracefully restarted background agy server.',
+  switchRunningProcs: (kinds, hasServer = false) =>
+    hasServer
+      ? `Running processes detected (${kinds}); restart active sessions and stop or restart background "agy server" ("agy server stop" / "agy server restart") to pick up the new account.`
+      : `Running processes detected (${kinds}); restart active sessions to pick up the new account.`,
   switchQuotaRefreshFailed: (detail) => `Switch succeeded, but live quota refresh failed: ${detail}`,
   renameResult: (fromAlias, toAlias) => `Renamed "${fromAlias}" ${GLYPH.arrow} "${toAlias}".`,
   removeResult: (label) => `Removed ${label} from OS keyring vault.`,
@@ -201,7 +207,7 @@ const EN_CLI: CliMessages = {
   addBackedUp: (alias) => `Backed up "${alias}" safely in OS keyring vault.`,
   addTitle: 'Guided Add',
   addSubtitle: '(100% official login · auto-detecting)',
-  addInstruction: '  Sign in with agy in another terminal or use the Antigravity App.',
+  addInstruction: '  Run "agy login" in another terminal or sign in via the Antigravity App.',
   addWaitingSpinner: 'Waiting for official sign-in in OS keyring (Esc / Ctrl+C to cancel)...',
   addSameAccountSpinner: (email) =>
     `Detected same account (${email}) — sign in with a different Google account (Esc / Ctrl+C to cancel)...`,
@@ -250,7 +256,11 @@ const ZH_CLI: CliMessages = {
   switchAutoSavedUnsaved: (alias) => `  切换前已自动将未保存会话归档为 "${alias}"。`,
   switchAutoSyncedPrev: (alias) => `  切换前已自动同步 "${alias}" 刷新后的 Token。`,
   switchRestartedApp: '  已优雅重启 Antigravity 桌面端。',
-  switchRunningProcs: (kinds) => `检测到正在运行的进程（${kinds}），请重启对应会话以加载新账号。`,
+  switchRestartedServer: '  已优雅重启后台 agy server。',
+  switchRunningProcs: (kinds, hasServer = false) =>
+    hasServer
+      ? `检测到正在运行的进程（${kinds}），请重启对应会话并执行 "agy server stop" 或 "agy server restart" 以加载新账号。`
+      : `检测到正在运行的进程（${kinds}），请重启对应会话以加载新账号。`,
   switchQuotaRefreshFailed: (detail) => `账号切换已生效，但实时额度刷新失败：${detail}`,
   renameResult: (fromAlias, toAlias) => `已重命名 "${fromAlias}" ${GLYPH.arrow} "${toAlias}"。`,
   removeResult: (label) => `已从系统钥匙串 Vault 删除 ${label}。`,
@@ -270,8 +280,18 @@ const ZH_CLI: CliMessages = {
     if (prompt.reason === 'process-probe-failed') {
       return '无法探测当前是否有正在运行的 Antigravity 进程，继续操作可能影响活跃会话。';
     }
-    const kinds = [...new Set((prompt.processes ?? []).map((p) => p.kind))];
+    const procs = prompt.processes ?? [];
+    const kinds = [...new Set(procs.map((p) => p.kind))];
     const label = kinds.length > 0 ? kinds.join(', ') : 'Antigravity';
+    if (procs.some((p) => p.kind === 'agy-server')) {
+      const activeTurns = procs.reduce(
+        (sum, p) =>
+          sum + (p.kind === 'agy-server' && p.activeTurns !== undefined && p.activeTurns > 0 ? p.activeTurns : 0),
+        0,
+      );
+      const turnsNote = activeTurns > 0 ? `（当前有 ${activeTurns} 个活跃轮次）` : '';
+      return `检测到正在运行的进程（${label}，含后台 agy server）${turnsNote}，切号后需执行 "agy server stop" / "agy server restart" 并重启活跃会话才能生效。`;
+    }
     return `检测到正在运行的进程（${label}），切号后需重启对应会话才能生效。`;
   },
   promptContinueAnyway: '仍要继续吗？',
@@ -293,7 +313,7 @@ const ZH_CLI: CliMessages = {
   addBackedUp: (alias) => `已将 "${alias}" 安全备份在系统钥匙串 Vault 中。`,
   addTitle: '引导式添加账号',
   addSubtitle: '（100% 官方登录 · 自动侦测）',
-  addInstruction: '  请在另一个终端用 agy 登录，或在 Antigravity App 登录。',
+  addInstruction: '  请在另一个终端运行 "agy login"，或在 Antigravity App 登录。',
   addWaitingSpinner: '正在等待系统钥匙串出现官方登录会话（Esc / Ctrl+C 取消）...',
   addSameAccountSpinner: (email) => `检测到同一账号（${email}）— 请改用其他 Google 账号登录（Esc / Ctrl+C 取消）...`,
   addCancelledRestored: '已取消，已恢复原活跃账号。',

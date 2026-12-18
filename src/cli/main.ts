@@ -290,6 +290,7 @@ export async function runCli(argv: readonly string[], deps: CliRuntimeDeps = {})
           autoSaveUnsaved,
           expectedActiveFingerprint,
           restartApp: parsed.restartApp,
+          restartServer: parsed.restartServer,
           confirmProceed:
             confirmProceed !== undefined
               ? async (prompt) => {
@@ -333,7 +334,11 @@ export async function runCli(argv: readonly string[], deps: CliRuntimeDeps = {})
         if (parsed.json) {
           const jsonPayload = {
             ...finalResult,
-            runningProcesses: finalResult.runningProcesses.map(({ pid, kind }) => ({ pid, kind })),
+            runningProcesses: finalResult.runningProcesses.map(({ pid, kind, activeTurns }) => ({
+              pid,
+              kind,
+              ...(activeTurns !== undefined ? { activeTurns } : {}),
+            })),
             ...(matchedQuota !== null ? { quota: matchedQuota.quota } : {}),
             ...(quotaError !== null ? { quotaError } : {}),
           };
