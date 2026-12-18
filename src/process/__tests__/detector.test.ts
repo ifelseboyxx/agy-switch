@@ -406,23 +406,32 @@ void describe('process detector', () => {
 
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-switch-srv-status-'));
     try {
+      const isWin = process.platform === 'win32';
       const binDir = path.join(tmpRoot, 'bin');
       fs.mkdirSync(binDir, { recursive: true });
-      const fakeAgy = path.join(binDir, 'agy');
+      const fakeAgy = path.join(binDir, isWin ? 'agy.exe' : 'agy');
       fs.writeFileSync(fakeAgy, '#!/bin/sh\n', { mode: 0o755 });
+      if (isWin) {
+        const daemonDir = path.join(tmpRoot, '.gemini', 'antigravity-cli', 'daemon');
+        fs.mkdirSync(daemonDir, { recursive: true });
+        fs.writeFileSync(path.join(daemonDir, 'cli-server.json'), JSON.stringify({ pid: 4321 }), 'utf8');
+      }
       const env: NodeJS.ProcessEnv = { HOME: tmpRoot, USERPROFILE: tmpRoot, PATH: binDir };
+      const probeCmd = isWin ? 'tasklist' : 'ps';
 
       const calls: Array<{ cmd: string; args: readonly string[] }> = [];
       const enriched = await detectRunningAntigravityProcesses({
-        platform: 'darwin',
+        platform: process.platform,
         selfPid: 9999,
         env,
         runCommand: (cmd, args) => {
           calls.push({ cmd, args });
-          if (cmd === 'ps') {
+          if (cmd === probeCmd) {
             return Promise.resolve({
               code: 0,
-              stdout: '  4321 /Users/dev/.local/bin/agy --log-file=/tmp/s.log server run\n',
+              stdout: isWin
+                ? '"agy.exe","4321","Console","1","22,000 K"\r\n'
+                : '  4321 /Users/dev/.local/bin/agy --log-file=/tmp/s.log server run\n',
               stderr: '',
             });
           }
@@ -436,12 +445,16 @@ void describe('process detector', () => {
 
       let statusCalls = 0;
       const cliOnly = await detectRunningAntigravityProcesses({
-        platform: 'darwin',
+        platform: process.platform,
         selfPid: 9999,
         env,
         runCommand: (cmd) => {
-          if (cmd === 'ps') {
-            return Promise.resolve({ code: 0, stdout: '  101 /Users/dev/.local/bin/agy\n', stderr: '' });
+          if (cmd === probeCmd) {
+            return Promise.resolve({
+              code: 0,
+              stdout: isWin ? '"agy.exe","101","Console","1","22,000 K"\r\n' : '  101 /Users/dev/.local/bin/agy\n',
+              stderr: '',
+            });
           }
           statusCalls += 1;
           return Promise.resolve({ code: 0, stdout: '', stderr: '' });
@@ -451,14 +464,16 @@ void describe('process detector', () => {
       assert.equal(cliOnly[0]?.kind, 'agy-cli');
 
       const degraded = await detectRunningAntigravityProcesses({
-        platform: 'darwin',
+        platform: process.platform,
         selfPid: 9999,
         env,
         runCommand: (cmd) => {
-          if (cmd === 'ps') {
+          if (cmd === probeCmd) {
             return Promise.resolve({
               code: 0,
-              stdout: '  4321 /Users/dev/.local/bin/agy server run\n',
+              stdout: isWin
+                ? '"agy.exe","4321","Console","1","22,000 K"\r\n'
+                : '  4321 /Users/dev/.local/bin/agy server run\n',
               stderr: '',
             });
           }
