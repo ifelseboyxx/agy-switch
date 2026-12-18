@@ -141,7 +141,7 @@ npm install -g github:ifelseboyxx/agy-switch
 Run `agy-switch` with no arguments to open the **zero-flicker interactive TUI** (alternate screen buffer + DEC 2026 synchronized frames — never wipes your terminal scrollback, renders the native inline logo via Kitty Graphics Protocol / iTerm2 / TrueColor half-blocks on capable terminals, auto-collapses cleanly on narrow windows, adapts to light/dark themes, and respects `NO_COLOR` / `REDUCED_MOTION=1`):
 
 ```text
-┌  ◆ agy-switch v0.3.0  ·  Zero-Network · OS Keyring
+┌  ◆ agy-switch v0.4.0  ·  Zero-Network · OS Keyring
 │
 │  Active  ● work <al***@acme.example> · vaulted
 │  Notice  ! agy CLI running

@@ -6,6 +6,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [v0.4.0] - 2026-12-18
+
+### Highlights
+
+- Detects the Antigravity CLI 1.6.0 background shared server (`agy server`) across macOS, Linux, and Windows by combining command-line tokenization, `cli-server.json` PID and start-time correlation, and best-effort `agy server status` active-turn probing.
+- Adds `--restart-server` to `use`, `-`, and `next` (plus `restartServer` in the programmatic API) to gracefully restart an idle background `agy server` after switching. Automatic restart fails closed whenever active turns are in progress or cannot be verified, guiding you to run `agy server restart --wait`.
+- Adds one-key idle server restart in the TUI confirmation drawer (`[Enter] Switch & restart server` or `[Enter] Switch & restart App/server`), bilingual server restart diagnostics (`serverRestarted` / `serverRestartReason` in `--json`), and `agy login` sign-in guidance.
+- Extends `agy-switch doctor` to inspect `~/.gemini/antigravity-cli/antigravity-oauth-token` offline against the active OS keyring session and flag running background `agy server` processes.
+
+### Added
+
+- **process**: detect background agy server and add --restart-server ([50b82a8](https://github.com/ifelseboyxx/agy-switch/commit/50b82a8a85d0d28e26fbb9d6ad7a188564e72847))
+
+### Fixed
+
+- **tests**: use host platform in agy server status probe test ([25208ff](https://github.com/ifelseboyxx/agy-switch/commit/25208ffaa9b7e63eb2560b04c2a286efa32d80e1))
+
 ## [v0.3.0] - 2026-12-15
 
 ### Highlights
@@ -86,7 +103,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Offline Quota Memory & Companion Synergy (`src/quota/`)**: Timestamp-fenced passive reads of local `agy-hud` snapshots (0 ms, offline), per-account remembered remaining ratios with offline reset calculation, and explicit single-account live refresh via official `agy usage --json` (`quota`, `current --quota`, `use --quota`, TUI `[g]`).
 - **Diagnostics & Zero-Build Distribution**: Read-only `doctor` audit for Node runtime, OS keyring health, vault parity, and legacy plaintext files; standalone 4-file `dist/` build, Homebrew `Formula/agy-switch.rb`, SHA-256-verified `scripts/install.sh` / `scripts/install.ps1` installers, AST-level zero-network security fence, and `pnpm release` workflow (`prepare` / `tag` / `notes`).
 
-[Unreleased]: https://github.com/ifelseboyxx/agy-switch/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/ifelseboyxx/agy-switch/compare/v0.4.0...HEAD
+[v0.4.0]: https://github.com/ifelseboyxx/agy-switch/compare/v0.3.0...v0.4.0
 [v0.3.0]: https://github.com/ifelseboyxx/agy-switch/compare/v0.2.0...v0.3.0
 [v0.2.0]: https://github.com/ifelseboyxx/agy-switch/compare/v0.1.1...v0.2.0
 [v0.1.1]: https://github.com/ifelseboyxx/agy-switch/compare/v0.1.0...v0.1.1
