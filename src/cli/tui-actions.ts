@@ -10,7 +10,7 @@ import type {
   SwitchAccountOptions,
 } from '../types.ts';
 import { formatDiagnostic } from './diagnostics.ts';
-import { formatAppRestartReason, getTuiMessages } from './i18n.ts';
+import { formatAppRestartReason, formatServerRestartReason, getTuiMessages } from './i18n.ts';
 import { createGuidedAddController } from './tui-add-actions.ts';
 import type { TuiMode, TuiToast, UnsavedDecision } from './tui-view.ts';
 import { GLYPH, maskEmail } from './ui-tokens.ts';
@@ -42,7 +42,10 @@ export interface TuiSessionContext {
 export interface TuiActions {
   executeSwitch(
     target: AccountRecord,
-    opts: Pick<SwitchAccountOptions, 'force' | 'autoSaveUnsaved' | 'restartApp' | 'expectedActiveFingerprint'>,
+    opts: Pick<
+      SwitchAccountOptions,
+      'force' | 'autoSaveUnsaved' | 'restartApp' | 'restartServer' | 'expectedActiveFingerprint'
+    >,
   ): Promise<void>;
   startSwitchFlow(target: AccountRecord): Promise<void>;
   confirmSwitchUnsaved(target: AccountRecord, opts: UnsavedDecision): Promise<void>;
@@ -218,13 +221,27 @@ export function createTuiActions(ctx: TuiSessionContext): TuiActions {
       if (result.appRestarted) {
         parts.push(t.toastRestartedApp);
       }
+      if (result.serverRestarted) {
+        parts.push(t.toastRestartedServer);
+      }
       const summaryLine = parts.join(` ${GLYPH.dot} `);
+      const restartReasons: string[] = [];
       if (result.appRestartReason !== undefined) {
-        const reason = t.toastAppRestartReason(
-          formatAppRestartReason(result.appRestartReason, result.runningProcesses, ctx.locale ?? 'en'),
+        restartReasons.push(
+          t.toastAppRestartReason(formatAppRestartReason(result.appRestartReason, result.runningProcesses, locale)),
         );
-        ctx.setExitSummary(`${summaryLine} ${GLYPH.dot} ${reason}`);
-        ctx.setToast('warn', reason);
+      }
+      if (result.serverRestartReason !== undefined) {
+        restartReasons.push(
+          t.toastServerRestartReason(
+            formatServerRestartReason(result.serverRestartReason, result.runningProcesses, locale),
+          ),
+        );
+      }
+      if (restartReasons.length > 0) {
+        const reasonLine = restartReasons.join(` ${GLYPH.dot} `);
+        ctx.setExitSummary(`${summaryLine} ${GLYPH.dot} ${reasonLine}`);
+        ctx.setToast('warn', reasonLine);
       } else {
         ctx.setExitSummary(summaryLine);
         ctx.setToast('ok', summaryLine);

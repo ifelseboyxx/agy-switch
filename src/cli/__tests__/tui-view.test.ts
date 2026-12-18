@@ -285,6 +285,125 @@ void describe('TUI view progressive disclosure & responsive rendering', () => {
       assert.ok(visibleLength(line) <= 44, `Expected <= 44 cols, got ${visibleLength(line)}: ${stripAnsi(line)}`);
     }
   });
+
+  void it('renders agy-server idle/activeTurns status and confirmation hints in English and Chinese within narrow widths', () => {
+    const personal = makeAccount('personal', 'alice.dev@gmail.com', null);
+
+    const enIdle = renderTuiFrame(
+      makeBaseState({
+        runningProcesses: [{ pid: 4321, kind: 'agy-server', command: '/usr/local/bin/agy', activeTurns: 0 }],
+      }),
+      { columns: 88, rows: 24, color: false, locale: 'en' },
+    ).join('\n');
+    assert.equal(enIdle.includes('agy server running'), true);
+    assert.equal(enIdle.includes('active turn'), false);
+
+    const enBusy = renderTuiFrame(
+      makeBaseState({
+        runningProcesses: [
+          { pid: 99, kind: 'antigravity-app', command: 'Antigravity' },
+          { pid: 4321, kind: 'agy-server', command: '/usr/local/bin/agy', activeTurns: 2 },
+        ],
+      }),
+      { columns: 100, rows: 24, color: false, locale: 'en' },
+    ).join('\n');
+    assert.equal(enBusy.includes('Antigravity.app & agy server (2 active turns) running'), true);
+
+    const zhBusy = renderTuiFrame(
+      makeBaseState({
+        runningProcesses: [{ pid: 4321, kind: 'agy-server', command: '/usr/local/bin/agy', activeTurns: 2 }],
+      }),
+      { columns: 88, rows: 24, color: false, locale: 'zh' },
+    ).join('\n');
+    assert.equal(zhBusy.includes('agy server (2 个活跃轮次) 运行中'), true);
+
+    for (const locale of ['en', 'zh'] as const) {
+      const confirmState = makeBaseState({
+        mode: {
+          kind: 'confirm-switch-running',
+          expectedActiveFingerprint: null,
+          target: personal,
+          processes: [{ pid: 4321, kind: 'agy-server', command: '/usr/local/bin/agy', activeTurns: 1 }],
+          autoSaveUnsaved: false,
+        },
+      });
+      const wideText = renderTuiFrame(confirmState, { columns: 96, rows: 24, color: false, locale }).join('\n');
+      assert.match(
+        wideText,
+        locale === 'zh' ? /后台 agy server.*停止或重启/s : /background agy server.*stopped\/restarted/s,
+      );
+
+      const narrow = renderTuiFrame(confirmState, { columns: 44, rows: 24, color: true, locale });
+      for (const line of narrow) {
+        assert.ok(visibleLength(line) <= 44, `Expected <= 44 cols, got ${visibleLength(line)}: ${stripAnsi(line)}`);
+      }
+      assert.match(wideText, locale === 'zh' ? /\[Enter\] 仅切换/ : /\[Enter\] Switch only/);
+
+      const idleServerConfirm = makeBaseState({
+        mode: {
+          kind: 'confirm-switch-running',
+          expectedActiveFingerprint: null,
+          target: personal,
+          processes: [{ pid: 4321, kind: 'agy-server', command: '/usr/local/bin/agy', activeTurns: 0 }],
+          autoSaveUnsaved: false,
+        },
+      });
+      const idleServerText = renderTuiFrame(idleServerConfirm, { columns: 96, rows: 24, color: false, locale }).join(
+        '\n',
+      );
+      assert.match(idleServerText, locale === 'zh' ? /\[Enter\] 切换并重启服务/ : /\[Enter\] Switch & restart server/);
+
+      const bothConfirm = makeBaseState({
+        mode: {
+          kind: 'confirm-switch-running',
+          expectedActiveFingerprint: null,
+          target: personal,
+          processes: [
+            { pid: 99, kind: 'antigravity-app', command: 'Antigravity' },
+            { pid: 4321, kind: 'agy-server', command: '/usr/local/bin/agy', activeTurns: 0 },
+          ],
+          autoSaveUnsaved: false,
+        },
+      });
+      const bothText = renderTuiFrame(bothConfirm, { columns: 96, rows: 24, color: false, locale }).join('\n');
+      assert.match(
+        bothText,
+        locale === 'zh' ? /\[Enter\] 切换并重启 App 与服务/ : /\[Enter\] Switch & restart App\/server/,
+      );
+
+      const unknownTurnsConfirm = makeBaseState({
+        mode: {
+          kind: 'confirm-switch-running',
+          expectedActiveFingerprint: null,
+          target: personal,
+          processes: [{ pid: 4321, kind: 'agy-server', command: '/usr/local/bin/agy' }],
+          autoSaveUnsaved: false,
+        },
+      });
+      const unknownTurnsText = renderTuiFrame(unknownTurnsConfirm, {
+        columns: 96,
+        rows: 24,
+        color: false,
+        locale,
+      }).join('\n');
+      assert.match(unknownTurnsText, locale === 'zh' ? /\[Enter\] 仅切换/ : /\[Enter\] Switch only/);
+    }
+
+    const guidedEn = renderTuiFrame(
+      makeBaseState({
+        mode: { kind: 'guided-add', previousLabel: 'work', autoSavedAlias: null, statusHint: null },
+      }),
+      { columns: 88, rows: 24, color: false, locale: 'en' },
+    ).join('\n');
+    assert.equal(guidedEn.includes('agy login'), true);
+    const guidedZh = renderTuiFrame(
+      makeBaseState({
+        mode: { kind: 'guided-add', previousLabel: 'work', autoSavedAlias: null, statusHint: null },
+      }),
+      { columns: 88, rows: 24, color: false, locale: 'zh' },
+    ).join('\n');
+    assert.equal(guidedZh.includes('agy login'), true);
+  });
 });
 
 void describe('TerminalSurface & reduced motion', () => {

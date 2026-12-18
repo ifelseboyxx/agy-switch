@@ -57,7 +57,9 @@ function chineseAccountMessage(error: AccountError): string {
     case 'process-probe':
       return `无法确认 Antigravity 是否正在运行。请先关闭相关进程再重试。系统提示：${issue.detail}`;
     case 'process-running':
-      return `请先关闭正在运行的 Antigravity 进程（${issue.detail}）再重试。`;
+      return issue.hasServer === true
+        ? `检测到正在运行的 Antigravity 进程（含后台 agy server：${issue.detail}）。请先停止或重启后台服务（agy server stop / agy server restart）并关闭活跃会话后重试，或传入 --force。`
+        : `请先关闭正在运行的 Antigravity 进程（${issue.detail}）再重试。`;
     case 'unsaved':
       return `当前会话（${issue.detail}）尚未保存。请先运行 agy-switch save。`;
     case 'probe-cancelled':

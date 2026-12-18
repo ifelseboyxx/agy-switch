@@ -3,6 +3,7 @@ import { AliasValidationError } from '../core/guards.ts';
 import type { CliLocale } from '../types.ts';
 import { formatDiagnostic } from './diagnostics.ts';
 import type { TuiActions } from './tui-actions.ts';
+import { hasIdleAgyServer } from './tui-drawer.ts';
 import type { TuiMode } from './tui-view.ts';
 
 export async function handleModalKey(
@@ -70,6 +71,7 @@ export async function handleModalKey(
       autoSaveUnsaved: mode.autoSaveUnsaved,
       expectedActiveFingerprint: mode.expectedActiveFingerprint,
       restartApp: enter && mode.processes.some((p) => p.kind === 'antigravity-app'),
+      restartServer: enter && hasIdleAgyServer(mode.processes),
     });
   }
 }

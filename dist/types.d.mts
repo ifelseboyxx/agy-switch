@@ -74,12 +74,18 @@ export interface CommandRunOptions {
 	readonly windowsVerbatimArguments?: boolean;
 }
 export type CommandRunner = (command: string, args: readonly string[], options?: CommandRunOptions) => Promise<CommandResult>;
-export type AntigravityProcessKind = "agy-cli" | "antigravity-app";
+export type AntigravityProcessKind = "agy-cli" | "agy-server" | "antigravity-app";
 export interface RunningProcessInfo {
 	readonly pid: number;
 	readonly kind: AntigravityProcessKind;
 	readonly command: string;
 	readonly startedAt?: string;
+	readonly activeTurns?: number;
+}
+export interface AgyServerStatusSnapshot {
+	readonly running: boolean;
+	readonly pid: number | null;
+	readonly activeTurns: number | null;
 }
 export interface CurrentStatus {
 	readonly signedIn: boolean;
@@ -98,13 +104,14 @@ export interface SaveAccountResult {
 	readonly created: boolean;
 	readonly updated: boolean;
 }
-export type SwitchProgressPhase = "checking" | "saving-unsaved" | "syncing-previous" | "writing-keyring" | "verifying" | "restarting-app";
+export type SwitchProgressPhase = "checking" | "saving-unsaved" | "syncing-previous" | "writing-keyring" | "verifying" | "restarting-app" | "restarting-server";
 export interface SwitchAccountOptions {
 	readonly expectedActiveFingerprint?: string | null;
 	readonly force?: boolean;
 	readonly discardUnsaved?: boolean;
 	readonly autoSaveUnsaved?: boolean;
 	readonly restartApp?: boolean;
+	readonly restartServer?: boolean;
 	readonly now?: () => Date;
 	readonly confirmProceed?: (warning: SwitchGuardPrompt) => Promise<boolean>;
 	readonly onPhase?: (phase: SwitchProgressPhase, detail?: string) => void;
@@ -125,6 +132,8 @@ export interface SwitchAccountResult {
 	readonly runningProcesses: readonly RunningProcessInfo[];
 	readonly appRestarted: boolean;
 	readonly appRestartReason?: string;
+	readonly serverRestarted: boolean;
+	readonly serverRestartReason?: string;
 }
 export interface RenameAccountResult {
 	readonly account: AccountRecord;
@@ -173,6 +182,8 @@ export interface ProcessDetectorOptions {
 	readonly runCommand?: CommandRunner;
 	readonly selfPid?: number;
 	readonly timeoutMs?: number;
+	readonly env?: NodeJS.ProcessEnv;
+	readonly probeServerStatus?: boolean;
 }
 export interface RestartDesktopResult {
 	readonly restarted: boolean;
@@ -191,6 +202,16 @@ export interface RestartDesktopOptions {
 	}) => Promise<readonly RunningProcessInfo[]>;
 	readonly relaunchLinuxApp?: () => Promise<LinuxRelaunchResult>;
 }
+export interface RestartServerResult {
+	readonly restarted: boolean;
+	readonly reason: string;
+}
+export interface RestartServerOptions {
+	readonly env?: NodeJS.ProcessEnv;
+	readonly platform?: NodeJS.Platform;
+	readonly runCommand?: CommandRunner;
+	readonly timeoutMs?: number;
+}
 export interface SwitcherServiceDeps {
 	readonly keyring: KeyringBackend;
 	readonly switchHome?: string;
@@ -198,6 +219,10 @@ export interface SwitcherServiceDeps {
 	readonly env?: NodeJS.ProcessEnv;
 	readonly detectProcesses?: () => Promise<readonly RunningProcessInfo[]>;
 	readonly restartDesktopApp?: (processes: readonly RunningProcessInfo[]) => Promise<{
+		restarted: boolean;
+		reason?: string;
+	}>;
+	readonly restartAgyServer?: (processes: readonly RunningProcessInfo[]) => Promise<{
 		restarted: boolean;
 		reason?: string;
 	}>;
@@ -278,6 +303,7 @@ export interface ParsedCliArgs {
 	readonly force: boolean;
 	readonly discardUnsaved: boolean;
 	readonly restartApp: boolean;
+	readonly restartServer: boolean;
 	readonly quota: boolean;
 	readonly noColor: boolean;
 	readonly alias?: string;

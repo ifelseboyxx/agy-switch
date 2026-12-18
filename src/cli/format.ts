@@ -12,7 +12,7 @@ import type {
   SwitchAccountResult,
 } from '../types.ts';
 import { getCliMessages } from './i18n-cli.ts';
-import { formatAppRestartReason } from './i18n.ts';
+import { formatAppRestartReason, formatServerRestartReason } from './i18n.ts';
 import { renderDoctorLogoHeader, type TerminalLogoMode } from './logo.ts';
 import { formatQuotaCompactBadge, formatQuotaDetailLine } from './quota-format.ts';
 import {
@@ -191,11 +191,22 @@ export function formatSwitchResult(
       `  ${warning(GLYPH.warn, style.color)} ${formatAppRestartReason(result.appRestartReason, result.runningProcesses, locale)}`,
     );
   }
+  if (result.serverRestarted) {
+    lines.push(muted(c.switchRestartedServer, style.color));
+  } else if (result.serverRestartReason !== undefined) {
+    lines.push(
+      `  ${warning(GLYPH.warn, style.color)} ${formatServerRestartReason(result.serverRestartReason, result.runningProcesses, locale)}`,
+    );
+  }
   const desktopHandled = result.appRestarted || result.appRestartReason !== undefined;
-  const remaining = result.runningProcesses.filter((p) => !desktopHandled || p.kind !== 'antigravity-app');
+  const serverHandled = result.serverRestarted || result.serverRestartReason !== undefined;
+  const remaining = result.runningProcesses.filter(
+    (p) => (!desktopHandled || p.kind !== 'antigravity-app') && (!serverHandled || p.kind !== 'agy-server'),
+  );
   if (remaining.length > 0) {
     const kinds = [...new Set(remaining.map((p) => p.kind))].join(', ');
-    lines.push(`  ${warning(GLYPH.warn, style.color)} ${c.switchRunningProcs(kinds)}`);
+    const hasServer = remaining.some((p) => p.kind === 'agy-server');
+    lines.push(`  ${warning(GLYPH.warn, style.color)} ${c.switchRunningProcs(kinds, hasServer)}`);
   }
   return `${lines.join('\n')}\n`;
 }

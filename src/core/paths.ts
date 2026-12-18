@@ -43,3 +43,7 @@ export function resolveLegacyCliTokenPath(env: NodeJS.ProcessEnv = process.env):
 export function resolveCliCacheDir(env: NodeJS.ProcessEnv = process.env): string {
   return path.join(resolveGeminiRoot(env), 'antigravity-cli', 'cache');
 }
+
+export function resolveCliServerMetadataPath(env: NodeJS.ProcessEnv = process.env): string {
+  return path.join(resolveGeminiRoot(env), 'antigravity-cli', 'daemon', 'cli-server.json');
+}

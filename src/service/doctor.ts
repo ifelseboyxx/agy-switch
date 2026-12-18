@@ -1,15 +1,21 @@
 import { ANTIGRAVITY_KEYRING_ACCOUNT, ANTIGRAVITY_KEYRING_SERVICE, VAULT_KEYRING_SERVICE } from '../core/constants.ts';
-import { partitionPathEntries, resolveTrustedCommand } from '../core/executable.ts';
-import { lstatIfPresentSync } from '../core/fs-utils.ts';
+import { findOfficialAgyBinary, partitionPathEntries, resolveTrustedCommand } from '../core/executable.ts';
+import { lstatIfPresentSync, readRegularFileSync } from '../core/fs-utils.ts';
 import { isSupportedNodeVersion, NODE_RANGE_LABEL, sanitizeDiagnosticText } from '../core/guards.ts';
 import { resolveIndexPath, resolveLegacyCliTokenPath, resolveSwitchHome } from '../core/paths.ts';
 import { decodeCredentialOffline } from '../core/token-codec.ts';
 import { readVaultSecret } from '../keyring/chunked.ts';
 import { detectRunningAntigravityProcesses } from '../process/detector.ts';
-import { findOfficialAgyBinary } from '../quota/agy-usage.ts';
 import { findAccountByCredential, readAccountIndexSync } from '../store/account-store.ts';
-import type { DoctorCheck, DoctorDeps, DoctorReport } from '../types.ts';
-import { assertVaultIdentityMatches, matchesVaultFingerprints } from './guards.ts';
+import type { DecodedCredentialSummary, DoctorCheck, DoctorDeps, DoctorReport } from '../types.ts';
+import {
+  assertVaultIdentityMatches,
+  formatRunningProcessList,
+  isSameCredential,
+  matchesVaultFingerprints,
+} from './guards.ts';
+
+const MAX_LEGACY_TOKEN_FILE_BYTES = 64 * 1024;
 
 // Mirrors the bare command names passed to defaultCommandRunner and restart.ts on each platform.
 const HELPER_COMMANDS: Readonly<Record<string, readonly string[]>> = {
@@ -41,13 +47,76 @@ export function buildHelperBinaryCheck(env: NodeJS.ProcessEnv, platform: NodeJS.
   };
 }
 
+type ActiveKeyringState =
+  | { readonly kind: 'signed-in'; readonly decoded: DecodedCredentialSummary }
+  | { readonly kind: 'signed-out' }
+  | { readonly kind: 'unavailable' };
+
+function buildLegacyCliTokenCheck(legacyCliPath: string, activeState: ActiveKeyringState): DoctorCheck {
+  const stat = lstatIfPresentSync(legacyCliPath);
+  if (stat === null) {
+    return {
+      id: 'legacy-cli-token-file',
+      severity: 'ok',
+      summary: 'No conflicting plaintext CLI fallback token file found',
+    };
+  }
+
+  let fileDecoded: DecodedCredentialSummary | null = null;
+  if (!stat.isSymbolicLink() && stat.isFile()) {
+    try {
+      const raw = readRegularFileSync(legacyCliPath, MAX_LEGACY_TOKEN_FILE_BYTES);
+      if (raw !== null && raw.trim().length > 0) {
+        fileDecoded = decodeCredentialOffline(raw);
+      }
+    } catch {
+      fileDecoded = null;
+    }
+  }
+
+  if (fileDecoded !== null && (fileDecoded.email !== null || fileDecoded.hasRefreshToken)) {
+    if (activeState.kind === 'signed-in') {
+      if (isSameCredential(activeState.decoded, fileDecoded)) {
+        return {
+          id: 'legacy-cli-token-file',
+          severity: 'warn',
+          summary: 'Detected plaintext CLI token file in ~/.gemini/antigravity-cli/ (matches active keyring account)',
+          detail: `${legacyCliPath} is used by "agy server" file-based auth and legacy fallback. Because agy-switch only updates OS keyring, stop or restart "agy server" around switches.`,
+        };
+      }
+      return {
+        id: 'legacy-cli-token-file',
+        severity: 'warn',
+        summary: 'Detected stale plaintext CLI token file pointing to a different account than OS keyring',
+        detail: `${legacyCliPath} does not match the active OS keyring session and may cause "agy server" or fallback auth to use stale credentials.`,
+      };
+    }
+    if (activeState.kind === 'signed-out') {
+      return {
+        id: 'legacy-cli-token-file',
+        severity: 'warn',
+        summary:
+          'Detected plaintext CLI token file in ~/.gemini/antigravity-cli/ while OS keyring has no active session',
+        detail: `${legacyCliPath} may still be read by "agy server" file-based auth or CLI fallback even after OS keyring logout.`,
+      };
+    }
+  }
+
+  return {
+    id: 'legacy-cli-token-file',
+    severity: 'warn',
+    summary: 'Detected plaintext CLI token file in ~/.gemini/antigravity-cli/',
+    detail: `${legacyCliPath} may be read by "agy server" file-based auth or legacy fallback instead of OS keyring; consider signing out cleanly and removing it.`,
+  };
+}
+
 export async function runDoctor(deps: DoctorDeps): Promise<DoctorReport> {
   const env = deps.env ?? process.env;
   const platform = deps.platform ?? process.platform;
   const nodeVersion = deps.nodeVersion ?? process.versions.node;
   const switchHome = deps.switchHome ?? resolveSwitchHome(env);
   const vaultService = deps.vaultService ?? VAULT_KEYRING_SERVICE;
-  const detectProcesses = deps.detectProcesses ?? (() => detectRunningAntigravityProcesses({ platform }));
+  const detectProcesses = deps.detectProcesses ?? (() => detectRunningAntigravityProcesses({ platform, env }));
 
   const checks: DoctorCheck[] = [];
 
@@ -105,10 +174,12 @@ export async function runDoctor(deps: DoctorDeps): Promise<DoctorReport> {
     });
   }
 
+  let activeState: ActiveKeyringState = { kind: 'unavailable' };
   if (keyringHealth.ok) {
     try {
       const rawActive = await deps.keyring.get(ANTIGRAVITY_KEYRING_SERVICE, ANTIGRAVITY_KEYRING_ACCOUNT);
       if (rawActive === null || rawActive.trim().length === 0) {
+        activeState = { kind: 'signed-out' };
         checks.push({
           id: 'active-session',
           severity: 'warn',
@@ -116,6 +187,7 @@ export async function runDoctor(deps: DoctorDeps): Promise<DoctorReport> {
         });
       } else {
         const decoded = decodeCredentialOffline(rawActive);
+        activeState = { kind: 'signed-in', decoded };
         const matched = findAccountByCredential(accounts, decoded);
         const label = decoded.email ?? `fp:${decoded.tokenFingerprint.slice(0, 8)}`;
         if (matched === null) {
@@ -185,32 +257,24 @@ export async function runDoctor(deps: DoctorDeps): Promise<DoctorReport> {
     }
   }
 
-  const legacyCliPath = resolveLegacyCliTokenPath(env);
-  if (lstatIfPresentSync(legacyCliPath) !== null) {
-    checks.push({
-      id: 'legacy-cli-token-file',
-      severity: 'warn',
-      summary: 'Detected fallback plaintext token file in ~/.gemini/antigravity-cli/',
-      detail: `${legacyCliPath} may shadow OS keyring in some CLI versions; consider signing out cleanly and removing it.`,
-    });
-  } else {
-    checks.push({
-      id: 'legacy-cli-token-file',
-      severity: 'ok',
-      summary: 'No conflicting plaintext CLI fallback token file found',
-    });
-  }
+  checks.push(buildLegacyCliTokenCheck(resolveLegacyCliTokenPath(env), activeState));
 
   checks.push(buildHelperBinaryCheck(env, platform));
 
   try {
     const running = await detectProcesses();
     if (running.length > 0) {
+      const hasServer = running.some((p) => p.kind === 'agy-server');
+      const procDetail = formatRunningProcessList(running);
       checks.push({
         id: 'running-processes',
         severity: 'warn',
-        summary: `Detected ${running.length} running Antigravity process${running.length === 1 ? '' : 'es'}`,
-        detail: running.map((p) => `${p.kind} (pid ${p.pid})`).join(', '),
+        summary: hasServer
+          ? `Detected ${running.length} running Antigravity process${running.length === 1 ? '' : 'es'} (includes background agy server)`
+          : `Detected ${running.length} running Antigravity process${running.length === 1 ? '' : 'es'}`,
+        detail: hasServer
+          ? `${procDetail}. Background "agy server" keeps its loaded token until stopped or restarted ("agy server stop" / "agy server restart").`
+          : procDetail,
       });
     } else {
       checks.push({

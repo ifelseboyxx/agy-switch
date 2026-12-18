@@ -63,6 +63,7 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
   let force = false;
   let discardUnsaved = false;
   let restartApp = false;
+  let restartServer = false;
   let quota = false;
   let noColor = false;
   let alias: string | undefined;
@@ -102,6 +103,10 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
     }
     if (token === '--restart-app') {
       restartApp = true;
+      continue;
+    }
+    if (token === '--restart-server') {
+      restartServer = true;
       continue;
     }
     if (token === '--quota') {
@@ -155,6 +160,7 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
     force,
     discardUnsaved,
     restartApp,
+    restartServer,
     quota,
     noColor,
     alias,

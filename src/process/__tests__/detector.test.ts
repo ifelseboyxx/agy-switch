@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { describe, it } from 'node:test';
 
 import {
   classifyProcessCommand,
   detectRunningAntigravityProcesses,
+  parseAgyServerStatusOutput,
   parsePosixPsOutput,
   parseWindowsTasklistOutput,
 } from '../detector.ts';
@@ -235,5 +239,236 @@ void describe('process detector', () => {
       observedTimeouts.every((ms) => ms !== undefined && ms <= 120),
       true,
     );
+  });
+
+  void it('distinguishes background agy server invocations from foreground agy CLI commands', () => {
+    assert.equal(
+      classifyProcessCommand('/Users/dev/.local/bin/agy --log-file=/path/cli-server.log server run'),
+      'agy-server',
+    );
+    assert.equal(classifyProcessCommand('agy server'), 'agy-server');
+    assert.equal(classifyProcessCommand('agy --add-dir /tmp/ws server run'), 'agy-server');
+    assert.equal(
+      classifyProcessCommand('"/Users/dev/my bin/agy" --log-file "/tmp/my server.log" server run'),
+      'agy-server',
+    );
+
+    assert.equal(classifyProcessCommand('agy "fix agy server bug"'), 'agy-cli');
+    assert.equal(classifyProcessCommand('agy -p server'), 'agy-cli');
+    assert.equal(classifyProcessCommand('agy --print server'), 'agy-cli');
+    assert.equal(classifyProcessCommand('agy --add-dir /tmp/server'), 'agy-cli');
+    assert.equal(classifyProcessCommand('agy --add-dir server'), 'agy-cli');
+    assert.equal(classifyProcessCommand('agy server status'), 'agy-cli');
+    assert.equal(classifyProcessCommand('agy server stop'), 'agy-cli');
+    assert.equal(classifyProcessCommand('agy server --help'), 'agy-cli');
+    assert.equal(classifyProcessCommand('agy -- server run'), 'agy-cli');
+
+    const procs = parsePosixPsOutput(
+      '  555 /Users/dev/.local/bin/agy --log-file=/tmp/secret-dir/cli-server.log server run\n',
+      9999,
+    );
+    assert.equal(procs.length, 1);
+    assert.equal(procs[0]?.kind, 'agy-server');
+    assert.equal(procs[0]?.command, '/Users/dev/.local/bin/agy');
+  });
+
+  void it('correlates cli-server.json PID across Windows and POSIX without promoting non-agy PIDs', async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-switch-daemon-meta-'));
+    try {
+      const daemonDir = path.join(tmpRoot, '.gemini', 'antigravity-cli', 'daemon');
+      fs.mkdirSync(daemonDir, { recursive: true });
+      const metaPath = path.join(daemonDir, 'cli-server.json');
+      const env: NodeJS.ProcessEnv = { HOME: tmpRoot, USERPROFILE: tmpRoot, PATH: '' };
+
+      fs.writeFileSync(metaPath, JSON.stringify({ pid: 1024 }), 'utf8');
+      const winProcs = await detectRunningAntigravityProcesses({
+        platform: 'win32',
+        selfPid: 9999,
+        env,
+        probeServerStatus: false,
+        runCommand: () =>
+          Promise.resolve({
+            code: 0,
+            stdout: [
+              '"agy.exe","1024","Console","1","45,000 K"',
+              '"agy.exe","1025","Console","1","45,000 K"',
+              '"Antigravity.exe","2048","Console","1","120,000 K"',
+            ].join('\r\n'),
+            stderr: '',
+          }),
+      });
+      assert.deepEqual(
+        winProcs.map((p) => [p.pid, p.kind]),
+        [
+          [1024, 'agy-server'],
+          [1025, 'agy-cli'],
+          [2048, 'antigravity-app'],
+        ],
+      );
+
+      fs.writeFileSync(metaPath, JSON.stringify({ pid: 2048 }), 'utf8');
+      const staleProcs = await detectRunningAntigravityProcesses({
+        platform: 'win32',
+        selfPid: 9999,
+        env,
+        probeServerStatus: false,
+        runCommand: () =>
+          Promise.resolve({
+            code: 0,
+            stdout: [
+              '"Antigravity.exe","2048","Console","1","120,000 K"',
+              '"node.exe","3072","Console","1","22,000 K"',
+            ].join('\r\n'),
+            stderr: '',
+          }),
+      });
+      assert.deepEqual(
+        staleProcs.map((p) => [p.pid, p.kind]),
+        [[2048, 'antigravity-app']],
+      );
+
+      fs.writeFileSync(metaPath, JSON.stringify({ pid: 777 }), 'utf8');
+      const posixProcs = await detectRunningAntigravityProcesses({
+        platform: 'darwin',
+        selfPid: 9999,
+        env,
+        probeServerStatus: false,
+        runCommand: () =>
+          Promise.resolve({
+            code: 0,
+            stdout: '  777 /usr/local/bin/agy --future-opt val server run\n',
+            stderr: '',
+          }),
+      });
+      assert.deepEqual(
+        posixProcs.map((p) => [p.pid, p.kind]),
+        [[777, 'agy-server']],
+      );
+
+      const staleStartSec = Math.floor(Date.parse('Tue Dec 8 08:00:00 2026') / 1000);
+      fs.writeFileSync(metaPath, JSON.stringify({ pid: 778, startedAt: staleStartSec }), 'utf8');
+      const reusedProcs = await detectRunningAntigravityProcesses({
+        platform: 'darwin',
+        selfPid: 9999,
+        env,
+        probeServerStatus: false,
+        runCommand: () =>
+          Promise.resolve({
+            code: 0,
+            stdout: '  778 Tue Dec  8 11:30:00 2026 /usr/local/bin/agy --mode auto\n',
+            stderr: '',
+          }),
+      });
+      assert.deepEqual(
+        reusedProcs.map((p) => [p.pid, p.kind]),
+        [[778, 'agy-cli']],
+      );
+
+      const matchedStartSec = Math.floor(Date.parse('Tue Dec 8 11:30:02 2026') / 1000);
+      fs.writeFileSync(metaPath, JSON.stringify({ pid: 779, startedAt: matchedStartSec }), 'utf8');
+      const matchedProcs = await detectRunningAntigravityProcesses({
+        platform: 'darwin',
+        selfPid: 9999,
+        env,
+        probeServerStatus: false,
+        runCommand: () =>
+          Promise.resolve({
+            code: 0,
+            stdout: '  779 Tue Dec  8 11:30:00 2026 /usr/local/bin/agy --future-opt val server run\n',
+            stderr: '',
+          }),
+      });
+      assert.deepEqual(
+        matchedProcs.map((p) => [p.pid, p.kind]),
+        [[779, 'agy-server']],
+      );
+    } finally {
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  void it('parses agy server status output and enriches activeTurns best-effort only when agy-server is running', async () => {
+    assert.deepEqual(parseAgyServerStatusOutput('Status: running\nPID: 4321\nActive turns: 2\n'), {
+      running: true,
+      pid: 4321,
+      activeTurns: 2,
+    });
+    assert.deepEqual(parseAgyServerStatusOutput('Status: running\r\nPID: 4321\r\nActive turns: 0\r\n'), {
+      running: true,
+      pid: 4321,
+      activeTurns: 0,
+    });
+    assert.deepEqual(parseAgyServerStatusOutput('Status: stopped\n'), {
+      running: false,
+      pid: null,
+      activeTurns: null,
+    });
+
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-switch-srv-status-'));
+    try {
+      const binDir = path.join(tmpRoot, 'bin');
+      fs.mkdirSync(binDir, { recursive: true });
+      const fakeAgy = path.join(binDir, 'agy');
+      fs.writeFileSync(fakeAgy, '#!/bin/sh\n', { mode: 0o755 });
+      const env: NodeJS.ProcessEnv = { HOME: tmpRoot, USERPROFILE: tmpRoot, PATH: binDir };
+
+      const calls: Array<{ cmd: string; args: readonly string[] }> = [];
+      const enriched = await detectRunningAntigravityProcesses({
+        platform: 'darwin',
+        selfPid: 9999,
+        env,
+        runCommand: (cmd, args) => {
+          calls.push({ cmd, args });
+          if (cmd === 'ps') {
+            return Promise.resolve({
+              code: 0,
+              stdout: '  4321 /Users/dev/.local/bin/agy --log-file=/tmp/s.log server run\n',
+              stderr: '',
+            });
+          }
+          return Promise.resolve({ code: 0, stdout: 'Status: running\nPID: 4321\nActive turns: 3\n', stderr: '' });
+        },
+      });
+      assert.equal(calls.length, 2);
+      assert.deepEqual(calls[1]?.args, ['server', 'status']);
+      assert.equal(enriched[0]?.kind, 'agy-server');
+      assert.equal(enriched[0]?.activeTurns, 3);
+
+      let statusCalls = 0;
+      const cliOnly = await detectRunningAntigravityProcesses({
+        platform: 'darwin',
+        selfPid: 9999,
+        env,
+        runCommand: (cmd) => {
+          if (cmd === 'ps') {
+            return Promise.resolve({ code: 0, stdout: '  101 /Users/dev/.local/bin/agy\n', stderr: '' });
+          }
+          statusCalls += 1;
+          return Promise.resolve({ code: 0, stdout: '', stderr: '' });
+        },
+      });
+      assert.equal(statusCalls, 0);
+      assert.equal(cliOnly[0]?.kind, 'agy-cli');
+
+      const degraded = await detectRunningAntigravityProcesses({
+        platform: 'darwin',
+        selfPid: 9999,
+        env,
+        runCommand: (cmd) => {
+          if (cmd === 'ps') {
+            return Promise.resolve({
+              code: 0,
+              stdout: '  4321 /Users/dev/.local/bin/agy server run\n',
+              stderr: '',
+            });
+          }
+          return Promise.reject(new Error('timeout'));
+        },
+      });
+      assert.equal(degraded[0]?.kind, 'agy-server');
+      assert.equal(degraded[0]?.activeTurns, undefined);
+    } finally {
+      fs.rmSync(tmpRoot, { recursive: true, force: true });
+    }
   });
 });
